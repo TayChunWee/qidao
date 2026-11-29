@@ -995,6 +995,13 @@ export class UI {
         this.albumToIndex();
         return;
       }
+      // 专页上的“去看看 TA 的家”：合上书，镜头移过去（和点居民卡片一样）
+      const go = e.target.closest('.pf-go');
+      if (go) {
+        this.closeAlbum();
+        this.h.focusResident(go.dataset.id);
+        return;
+      }
       const cell = e.target.closest('.al-cell');
       if (!cell) return;
       this.albumGo({ kind: 'person', id: cell.dataset.id }, 1);
@@ -1155,13 +1162,14 @@ export class UI {
     return pages;
   }
 
-  // 专页的上半（两页版式里是左页）：照片、名字、称号，盖一个章
+  // 专页的上半（两页版式里是左页）：照片、名字、称号，盖一个章；人在岛上的话，底下一颗按钮带镜头过去
   albumHero(p) {
     const known = p.state !== 'off';
     return (
-      `<div class="pf-hero ${p.state}"><div class="pf-photo"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>` +
+      `<div class="pf-hero ${p.state}${p.go ? ' go' : ''}"><div class="pf-photo"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>` +
       `<i>No.${String(p.no).padStart(2, '0')}</i></div><div class="pf-who"><h4>${known ? p.name : t('al.unknown')}</h4>` +
-      `<p>${known ? p.title : t('al.off')}</p>${known ? `<em class="pf-stamp ${p.state}">${t(`al.stamp.${p.state}`)}</em>` : ''}</div></div>`
+      `<p>${known ? p.title : t('al.off')}</p>${known ? `<em class="pf-stamp ${p.state}">${t(`al.stamp.${p.state}`)}</em>` : ''}` +
+      `${p.go ? `<button class="pf-go" data-id="${p.id}">${ICON.tags}${t(`al.go.${p.go}`)}</button>` : ''}</div></div>`
     );
   }
 

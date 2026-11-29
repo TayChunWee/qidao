@@ -549,7 +549,8 @@ export class Game {
 
   // 图鉴：每个人现在是什么状态。res 住在岛上、vis 来做过客并且玩得尽兴、now 正在做客还没尽兴、off 还没见过。
   // lv：他需要的东西到小岛几级（从 0 数）才全部解锁；locked：现在还没到那一级。
-  // 每个人那一页上还要写：称号、介绍、住什么样的房子、喜静还是爱热闹；住在岛上的再加上现在的评价和这时候会说的话
+  // 每个人那一页上还要写：称号、介绍、住什么样的房子、喜静还是爱热闹；住在岛上的再加上现在的评价和这时候会说的话；
+  // 人在岛上的话，那一页有一颗按钮能让镜头移到他的住处（go）
   albumData() {
     const here = new Set(this.roster.map((r) => r.spec.id));
     const marks = new Map(this.results.map((r) => [r.id, r]));
@@ -558,8 +559,13 @@ export class Game {
       const res = here.has(a.id) ? marks.get(a.id) : null;
       const state = here.has(a.id) ? 'res' : this.visitors.visited.has(a.id) ? 'vis' : guests.has(a.id) ? 'now' : 'off';
       const lv = Math.max(0, ...a.needs.map(unlockLevel));
+      // 人现在在不在岛上、镜头能带去哪儿：home 居民的家，inn 旅客住的民宿，self 还没住处、只能去找本人，'' 不在岛上
+      const gi = this.visitors.guests.findIndex((v) => v.id === a.id);
+      const stay = gi >= 0 ? this.visitors.results[gi] : null;
+      const go = here.has(a.id) ? (res && res.home ? 'home' : 'self') : gi >= 0 ? (stay && stay.home ? 'inn' : 'self') : '';
       return {
         id: a.id,
+        go,
         no: i + 1,
         look: a.look,
         name: a.name,

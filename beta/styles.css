@@ -458,6 +458,9 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .pf-who p { font-size: 13px; color: var(--ink-soft); }
 .pf-stamp { margin-top: 8px; padding: 1px 12px; border: 2px solid currentColor; border-radius: 7px; font-style: normal; font-size: 12px; font-weight: 800; letter-spacing: 0.2em; text-indent: 0.2em; white-space: nowrap; color: var(--accent-deep); opacity: 0.88; transform: rotate(-5deg); }
 .pf-stamp.vis { color: #4a9790; }
+.pf-go { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; padding: 6px 15px 6px 11px; border-radius: 17px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--accent); box-shadow: 0 3px 8px rgba(214, 111, 87, 0.3); transition: background 0.15s, transform 0.2s var(--spring); }
+.pf-go:hover { background: var(--accent-deep); transform: translateY(-2px); }
+.pf-go svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .pf-stamp.now { color: var(--ink-soft); }
 .pf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 5px; padding: 14px 2px 4px; font-size: 13.5px; line-height: 1.75; scrollbar-width: thin; }
 .pf-body h5 { margin-top: 9px; }
@@ -497,6 +500,7 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 #album[data-mode="tall"] .pf-hero { flex: none; flex-direction: row; justify-content: flex-start; gap: 20px; padding: 20px 8px 8px; }
 #album[data-mode="tall"] .pf-photo .avatar { width: 100px; height: 100px; }
 #album[data-mode="tall"] .pf-who { align-items: flex-start; text-align: left; }
+#album[data-mode="tall"] .pf-go { margin-top: 12px; text-align: left; }
 #album[data-mode="tall"] .pf-body { flex: none; overflow: visible; }
 
 /* 横着拿的手机：屏幕矮，书压扁一些，照片和头像都小一号 */
@@ -521,6 +525,11 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 #album[data-mode="flat"] .pf-photo i { height: 20px; line-height: 20px; }
 #album[data-mode="flat"] .pf-who h4 { font-size: 17px; }
 #album[data-mode="flat"] .pf-stamp { margin-top: 3px; }
+#album[data-mode="flat"] .pf-go { margin-top: 5px; padding: 4px 13px 4px 9px; }
+/* 多了一颗按钮，照片再小一号才放得下 */
+#album[data-mode="flat"] .pf-hero.go { gap: 7px; }
+#album[data-mode="flat"] .pf-hero.go .pf-photo .avatar { width: 76px; height: 76px; }
+#album[data-mode="flat"] .pf-hero.go .pf-photo i { height: 18px; line-height: 18px; }
 #album[data-mode="flat"] .pf-body { padding: 8px 2px 0; font-size: 13px; line-height: 1.6; }
 #album[data-mode="flat"] .pf-body h5 { margin-top: 5px; }
 #album[data-mode="flat"] .pf-body h5:first-child { margin-top: 0; }
