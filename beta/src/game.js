@@ -269,6 +269,7 @@ export class Game {
       hoverSound: () => this.audio.hover(),
       clickSound: () => this.audio.click(),
       albumData: () => this.albumData(),
+      pageSound: () => this.audio.page(),
     });
     this.ui.setVolumes(this.settings.music, this.settings.sfx);
     this.ui.setTrack(this.settings.track);
@@ -547,14 +548,32 @@ export class Game {
   }
 
   // 图鉴：每个人现在是什么状态。res 住在岛上、vis 来做过客并且玩得尽兴、now 正在做客还没尽兴、off 还没见过。
-  // lv：他需要的东西到小岛几级（从 0 数）才全部解锁；locked：现在还没到那一级
+  // lv：他需要的东西到小岛几级（从 0 数）才全部解锁；locked：现在还没到那一级。
+  // 每个人那一页上还要写：称号、介绍、住什么样的房子、喜静还是爱热闹；住在岛上的再加上现在的评价和这时候会说的话
   albumData() {
     const here = new Set(this.roster.map((r) => r.spec.id));
+    const marks = new Map(this.results.map((r) => [r.id, r]));
     const guests = new Set(this.visitors.guests.map((v) => v.id));
-    return Object.values(ARCHETYPES).map((a) => {
+    return Object.values(ARCHETYPES).map((a, i) => {
+      const res = here.has(a.id) ? marks.get(a.id) : null;
       const state = here.has(a.id) ? 'res' : this.visitors.visited.has(a.id) ? 'vis' : guests.has(a.id) ? 'now' : 'off';
       const lv = Math.max(0, ...a.needs.map(unlockLevel));
-      return { id: a.id, look: a.look, name: a.name, wish: a.wish, state, lv, locked: lv > this.level };
+      return {
+        id: a.id,
+        no: i + 1,
+        look: a.look,
+        name: a.name,
+        title: a.title,
+        bio: a.bio,
+        wish: a.wish,
+        home: a.home,
+        mood: a.calm ? 'calm' : a.loud ? 'loud' : 'easy',
+        state,
+        lv,
+        locked: lv > this.level,
+        tier: res ? res.tier : 0,
+        say: res ? [a.ask, a.ask, a.almost, a.happy][res.tier] : '',
+      };
     });
   }
 

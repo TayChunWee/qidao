@@ -28,6 +28,8 @@ const ICON = {
   next: svg('<path d="M6 5.5 15 12l-9 6.5z"/><path d="M18.5 5.5v13"/>'),
   check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
   close: svg('<path d="M6 6l12 12M18 6 6 18"/>'),
+  left: svg('<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>'),
+  right: svg('<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>'),
   turn: svg('<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'),
   hand: svg('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L3.3 14a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c-5 5-5 13 0 18c5-5 5-13 0-18"/>'),
@@ -60,6 +62,9 @@ const THEME_QUICK = 0.5; // 玩家自己在设置里换的时候
 const PHONE = '(max-width: 700px), (max-height: 500px)';
 // 其中横着拿的那一种（和 styles.css 里横屏那条 @media 一致）。竖着拿的才用单手版式
 const LANDSCAPE = '(max-height: 500px) and (min-width: 560px)';
+// 图鉴这本书的三种版式（和 styles.css 里 #album[data-mode] 那几条一致）：two 一次看两页；目录每页几列几行头像
+const AL_LAYOUT = { wide: { two: true, cols: 3, rows: 3 }, tall: { two: false, cols: 3, rows: 4 }, flat: { two: true, cols: 4, rows: 2 } };
+const AL_FLIP = 620; // 翻一页用多少毫秒（不短于样式里那几段动画）
 const HANDS = ['left', 'right'];
 
 export class UI {
@@ -100,7 +105,6 @@ export class UI {
     });
     this.wishBox.appendChild(this.arrival);
     this.albumFresh = false;
-    this.albumPick = null;
     this.tagBox = $('#tags');
     this.tagEls = new Map();
     this.hint = $('#hint');
@@ -607,7 +611,7 @@ export class UI {
       $('#feedback').hidden = true;
       $('#credits').hidden = true;
       $('#backup').hidden = true;
-      $('#album').hidden = true;
+      this.closeAlbum();
       this.setFeedbackMsg('');
     });
     $('#btn-next').innerHTML = ICON.next;
@@ -954,21 +958,64 @@ export class UI {
   }
 
   // ---------- 图鉴 ----------
+  // 一本摊开的书。电脑和横着拿的手机上一次看左右两页，竖着拿的手机上一次看一页。
+  // 前面是目录（一页几个头像），最后是一页说明；点头像翻到那个人的专页，专页之间可以接着往前往后翻。
+  // this.al.view：现在翻到哪儿。{ kind: 'index', at } 是目录的第几摊（单页版式里是第几页），{ kind: 'person', id } 是某个人的专页
 
   buildAlbum(settingsPanel) {
     const box = $('#album');
     this.albumSettings = settingsPanel;
-    const close = () => (box.hidden = true);
-    $('#al-close').addEventListener('click', close);
-    box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
-    });
-    $('#al-grid').addEventListener('click', (e) => {
-      const cell = e.target.closest('.al-cell');
-      if (!cell) return;
+    this.al = { view: { kind: 'index', at: 0 }, mode: 'wide', busy: false, timer: 0, settle: null, swiped: 0 };
+    $('#al-close').innerHTML = ICON.close;
+    $('#al-prev').innerHTML = ICON.left;
+    $('#al-next').innerHTML = ICON.right;
+    $('#al-close').addEventListener('click', () => {
       this.h.clickSound();
-      this.albumPick = cell.dataset.id;
-      this.renderAlbum();
+      this.closeAlbum();
+    });
+    $('#al-prev').addEventListener('click', () => this.albumStep(-1));
+    $('#al-next').addEventListener('click', () => this.albumStep(1));
+    $('#al-index').addEventListener('click', () => this.albumToIndex());
+    // 左右方向键翻页；Esc 先从专页回目录，在目录里再按才合上书。按键不再往下传，免得同时动了镜头
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (this.al.view.kind === 'person') this.albumToIndex();
+        else this.closeAlbum();
+      } else if (e.key === 'ArrowLeft') this.albumStep(-1);
+      else if (e.key === 'ArrowRight') this.albumStep(1);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    const book = $('#al-book');
+    book.addEventListener('click', (e) => {
+      const cell = e.target.closest('.al-cell');
+      if (!cell || performance.now() - this.al.swiped < 350) return;
+      this.albumGo({ kind: 'person', id: cell.dataset.id }, 1);
+    });
+    // 在书上左右划一下也翻页（上下划是滚动那一页，不算）
+    let from = null;
+    book.addEventListener('pointerdown', (e) => {
+      from = { x: e.clientX, y: e.clientY };
+    });
+    book.addEventListener('pointercancel', () => {
+      from = null;
+    });
+    book.addEventListener('pointerup', (e) => {
+      if (!from) return;
+      const dx = e.clientX - from.x;
+      const dy = e.clientY - from.y;
+      from = null;
+      if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      this.al.swiped = performance.now();
+      this.albumStep(dx < 0 ? 1 : -1);
+    });
+    $('#al-flip').addEventListener('animationend', (e) => {
+      if (e.target === e.currentTarget) this.albumSettle();
+    });
+    // 窗口大小变了、手机转了方向：版式不一样了就重排
+    window.addEventListener('resize', () => {
+      if (!box.hidden && this.albumMode() !== this.al.mode) this.renderAlbum();
     });
   }
 
@@ -985,38 +1032,210 @@ export class UI {
     $('#feedback').hidden = true;
     $('#credits').hidden = true;
     $('#backup').hidden = true;
-    this.albumPick = null;
-    this.renderAlbum();
+    this.al.view = { kind: 'index', at: 0 };
     $('#album').hidden = false;
-    $('#al-grid').scrollTop = 0;
-    $('#al-close').focus();
+    this.renderAlbum();
   }
 
-  // 每个人一格：res 住在岛上、vis 来做过客并且玩得尽兴（这两种算点亮）、now 正在做客还没尽兴、off 还没见过
+  closeAlbum() {
+    this.albumSettle();
+    $('#album').hidden = true;
+  }
+
+  // 现在该用哪种版式：flat 横着拿的手机（屏幕矮），tall 竖着拿的手机（屏幕窄），wide 其余
+  albumMode() {
+    const q = (s) => !!window.matchMedia && window.matchMedia(s).matches;
+    return q('(max-height: 500px)') ? 'flat' : q('(max-width: 700px)') ? 'tall' : 'wide';
+  }
+
+  // 不带翻页动画，照现在翻到的地方重画一遍（打开、换语言、换版式的时候）
   renderAlbum() {
+    this.albumSettle();
+    this.al.mode = this.albumMode();
+    $('#album').dataset.mode = this.al.mode;
+    for (const [id, key] of [['#al-prev', 'al.prev'], ['#al-next', 'al.next'], ['#al-close', 'cr.close']]) {
+      $(id).title = t(key);
+      $(id).setAttribute('aria-label', t(key));
+    }
+    this.albumGo(this.al.view, 0);
+  }
+
+  // 往前（-1）或往后（1）翻：目录里翻一摊，专页里翻到上一个、下一个人
+  albumStep(d) {
+    const v = this.al.view;
+    if (v.kind === 'index') {
+      const at = v.at + d;
+      if (at < 0 || at >= this.al.count) return;
+      this.albumGo({ kind: 'index', at }, d);
+      return;
+    }
     const list = this.h.albumData();
+    const p = list[list.findIndex((q) => q.id === v.id) + d];
+    if (p) this.albumGo({ kind: 'person', id: p.id }, d);
+  }
+
+  // 从专页翻回目录里有这个人的那一页
+  albumToIndex() {
+    const v = this.al.view;
+    if (v.kind !== 'person') return;
+    const lay = AL_LAYOUT[this.al.mode];
+    const i = Math.max(0, this.h.albumData().findIndex((q) => q.id === v.id));
+    const page = Math.floor(i / (lay.cols * lay.rows));
+    this.albumGo({ kind: 'index', at: lay.two ? Math.floor(page / 2) : page }, -1);
+  }
+
+  // 目录的每一页。头像一页排满了换下一页，最后是说明；两页版式里凑成双数
+  albumIndexPages(list, lay) {
+    const per = lay.cols * lay.rows;
     const lit = list.filter((p) => p.state === 'res' || p.state === 'vis').length;
-    const grid = $('#al-grid');
-    const top = grid.scrollTop;
-    grid.innerHTML = list
-      .map((p) => {
+    const full = lit >= list.length;
+    const count = `<b${full ? ' class="full"' : ''}>${t('al.count', lit, list.length)}</b>`;
+    const pages = [];
+    // 页眉：左页写书名，右页写收了多少；单页版式里两样都写。页脚是页码
+    const frame = (inner) => {
+      const n = pages.length;
+      const left = !lay.two || n % 2 === 0;
+      const right = !lay.two || n % 2 === 1;
+      const side = !lay.two ? 'c' : left ? 'l' : 'r';
+      pages.push(`<div class="bk-head"><span>${left ? t('al.title') : ''}</span>${right ? count : ''}</div>${inner}<div class="bk-foot ${side}">${n + 1}</div>`);
+    };
+    for (let i = 0; i < list.length; i += per) {
+      const cells = list.slice(i, i + per).map((p) => {
         const known = p.state !== 'off';
         return (
-          `<button class="al-cell ${p.state}${p.id === this.albumPick ? ' sel' : ''}" data-id="${p.id}">` +
+          `<button class="al-cell ${p.state}" data-id="${p.id}">` +
           `<div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div><span>${known ? p.name : t('al.unknown')}</span></button>`
         );
-      })
-      .join('');
-    grid.scrollTop = top;
-    const count = $('#al-count');
-    count.textContent = `${lit} / ${list.length}`;
-    count.classList.toggle('full', lit >= list.length);
-    $('#al-note').textContent = t(lit >= list.length ? 'al.full' : 'al.note');
-    const p = list.find((q) => q.id === this.albumPick);
-    const info = $('#al-info');
-    if (!p) info.innerHTML = `<p>${t('al.tip')}</p>`;
-    else if (p.state === 'off') info.innerHTML = `<b>${t('al.unknown')}</b><em>${t('al.off')}</em><p>${p.locked ? t('al.hintLv', p.lv + 1) : t('al.hintAny')}</p>`;
-    else info.innerHTML = `<b>${p.name}</b><em class="${p.state}">${t(`al.${p.state}`)}</em><p>${p.state === 'now' ? t('al.hintNow') : p.wish}</p>`;
+      });
+      frame(`<div class="al-grid" style="--cols:${lay.cols};--rows:${lay.rows}">${cells.join('')}</div>`);
+    }
+    const marks = ['res', 'vis', 'now', 'off'].map((s) => `<li><i class="al-dot ${s}"></i>${t(`al.${s}`)}</li>`).join('');
+    frame(`<div class="al-guide"><h5>${t('al.guide')}</h5><p>${t('al.tip')}</p><ul>${marks}</ul><p class="al-end">${t(full ? 'al.full' : 'al.note')}</p></div>`);
+    if (lay.two && pages.length % 2) pages.push(`<div class="al-blank">${ICON.album}</div>`);
+    return pages;
+  }
+
+  // 专页的上半（两页版式里是左页）：照片、名字、称号，盖一个章
+  albumHero(p) {
+    const known = p.state !== 'off';
+    return (
+      `<div class="pf-hero ${p.state}"><div class="pf-photo"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>` +
+      `<i>No.${String(p.no).padStart(2, '0')}</i></div><div class="pf-who"><h4>${known ? p.name : t('al.unknown')}</h4>` +
+      `<p>${known ? p.title : t('al.off')}</p>${known ? `<em class="pf-stamp ${p.state}">${t(`al.stamp.${p.state}`)}</em>` : ''}</div></div>`
+    );
+  }
+
+  // 专页的下半（右页）：介绍、住处和性子、心愿；住在岛上的再写上现在的评价和这时候会说的话，
+  // 正在做客的提醒一句还差什么。没见过的人只给一句提示
+  albumBody(p) {
+    if (p.state === 'off') {
+      return `<div class="pf-body"><h5>${t('al.sec.bio')}</h5><p>${t('al.offBio')}</p><p class="pf-hint">${p.locked ? t('al.hintLv', p.lv + 1) : t('al.hintAny')}</p></div>`;
+    }
+    const last =
+      p.state === 'res'
+        ? `<h5>${t('al.sec.say', t('tier', p.tier))}</h5><blockquote>${p.say}</blockquote>`
+        : p.state === 'now'
+          ? `<p class="pf-hint">${t('al.hintNow')}</p>`
+          : '';
+    return (
+      `<div class="pf-body"><h5>${t('al.sec.bio')}</h5><p>${p.bio}</p>` +
+      `<dl><dt>${t('al.sec.home')}</dt><dd>${t(`al.home.${p.home}`)}</dd><dt>${t('al.sec.mood')}</dt><dd>${t(`al.mood.${p.mood}`)}</dd></dl>` +
+      `<h5>${t('al.sec.wish')}</h5><p>${p.wish}</p>${last}</div>`
+    );
+  }
+
+  // 翻到 view 那儿该看见什么：{ view, l, r, count, pos }。l、r 是左右两页（单页版式只用 r），count 目录一共几摊，pos 底下那一栏写的位置
+  albumPages(view, list, lay) {
+    const p = view.kind === 'person' ? list.find((q) => q.id === view.id) : null;
+    if (p) {
+      const state = `<b>${t(`al.${p.state}`)}</b>`;
+      const pos = `${p.no} / ${list.length}`;
+      if (!lay.two) return { view, l: '', r: `<div class="bk-head"><span>${t('al.title')}</span>${state}</div><div class="pf-one">${this.albumHero(p)}${this.albumBody(p)}</div>`, pos };
+      return {
+        view,
+        l: `<div class="bk-head"><span>${t('al.title')}</span></div>${this.albumHero(p)}<div class="bk-foot l"></div>`,
+        r: `<div class="bk-head"><span></span>${state}</div>${this.albumBody(p)}<div class="bk-foot r"></div>`,
+        pos,
+      };
+    }
+    const pages = this.albumIndexPages(list, lay);
+    const count = lay.two ? pages.length / 2 : pages.length;
+    const at = Math.min(Math.max(0, view.at || 0), count - 1);
+    const pos = `${at + 1} / ${count}`;
+    return lay.two ? { view: { kind: 'index', at }, l: pages[at * 2], r: pages[at * 2 + 1], count, pos } : { view: { kind: 'index', at }, l: '', r: pages[at], count, pos };
+  }
+
+  // 翻到 view。dir：1 往后翻，-1 往前翻，0 不带动画直接换。
+  // 两页版式：往后翻是右页绕着书脊翻到左边，它的背面就是新的左页，底下露出新的右页；往前翻反过来。
+  // 单页版式：往后翻是这一页朝左掀走，往前翻是上一页从左边盖回来
+  albumGo(view, dir = 0) {
+    const a = this.al;
+    this.albumSettle();
+    const lay = AL_LAYOUT[a.mode];
+    const list = this.h.albumData();
+    const pg = this.albumPages(view, list, lay);
+    a.view = pg.view;
+    if (pg.count) a.count = pg.count;
+    const person = pg.view.kind === 'person';
+    $('#al-index').hidden = !person;
+    $('#al-pos').textContent = pg.pos;
+    const at = person ? list.findIndex((q) => q.id === pg.view.id) : pg.view.at;
+    $('#al-prev').disabled = at <= 0;
+    $('#al-next').disabled = at >= (person ? list.length : a.count) - 1;
+    const box = $('#album');
+    const L = $('#al-l');
+    const R = $('#al-r');
+    const calm = !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!dir || box.hidden || calm) {
+      L.innerHTML = pg.l;
+      R.innerHTML = pg.r;
+    } else {
+      const F = $('#al-flip');
+      const front = $('#al-f');
+      const back = $('#al-b');
+      this.h.pageSound();
+      if (!lay.two) {
+        if (dir > 0) {
+          front.innerHTML = R.innerHTML;
+          R.innerHTML = pg.r;
+        } else front.innerHTML = pg.r;
+      } else if (dir > 0) {
+        front.innerHTML = R.innerHTML;
+        back.innerHTML = pg.l;
+        R.innerHTML = pg.r;
+      } else {
+        front.innerHTML = L.innerHTML;
+        back.innerHTML = pg.r;
+        L.innerHTML = pg.l;
+      }
+      void F.offsetWidth; // 上一次的动画刚收掉，先让浏览器结一次样式，下面的动画才会从头放
+      F.className = `bk-flip ${dir > 0 ? 'fwd' : 'back'}`;
+      F.hidden = false;
+      a.busy = true;
+      a.settle = () => {
+        L.innerHTML = pg.l;
+        R.innerHTML = pg.r;
+      };
+      // 动画没放完也照样收尾（页面在后台、浏览器省掉了动画的时候）
+      a.timer = setTimeout(() => this.albumSettle(), AL_FLIP + 150);
+    }
+    // 被换掉的那一页上原来有焦点的话，焦点还留在书上，方向键和 Esc 才接得到
+    if (!box.hidden && !box.contains(document.activeElement)) box.focus({ preventScroll: true });
+  }
+
+  // 翻页动画收尾：两页都换成新的，翻起来的那一页收掉
+  albumSettle() {
+    const a = this.al;
+    if (!a.busy) return;
+    a.busy = false;
+    clearTimeout(a.timer);
+    a.settle();
+    a.settle = null;
+    const F = $('#al-flip');
+    F.hidden = true;
+    F.className = 'bk-flip';
+    $('#al-f').innerHTML = '';
+    $('#al-b').innerHTML = '';
   }
 
   setMood(w, mood) {

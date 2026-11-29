@@ -618,6 +618,15 @@ export class AudioEngine {
     this.tone(this.sfx, 'sine', 1110, t + 0.03, 0.06, 0.003, 0.08);
   }
 
+  // 图鉴翻一页：一小段沙沙声，音调往上扫
+  page() {
+    if (!this.ctx) return;
+    const t = this.now;
+    const f = this.burst(this.sfx, t, 0.24, 0.05, 'bandpass', 1500);
+    f.Q.value = 0.7;
+    f.frequency.exponentialRampToValueAtTime(4600, t + 0.2);
+  }
+
   hover() {
     if (!this.ctx) return;
     this.tone(this.sfx, 'sine', 980, this.now, 0.022, 0.003, 0.05);

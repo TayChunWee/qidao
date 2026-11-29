@@ -363,29 +363,141 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .cr-list span { flex: none; color: var(--ink-soft); }
 .cr-body .s-note { margin-top: 0; }
 
-/* 图鉴：所有可能来岛上的人。住下的、来做客玩尽兴的点亮；没见过的只有一个剪影 */
-#album { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(540px, calc(100vw - 24px)); max-height: calc(100% - 32px); padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; animation: pop-in 0.3s var(--spring); z-index: 6; background: rgba(var(--paper-rgb), 0.97); }
+/* ---------- 图鉴：一本摊开的书（版式在 ui.js 的 AL_LAYOUT，写在 #album 的 data-mode 上） ----------
+   wide 电脑：左右两页；tall 竖着拿的手机：一次一页；flat 横着拿的手机：左右两页，矮一些 */
+#album { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(800px, calc(100vw - 44px)); display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 6; pointer-events: auto; outline: none; animation: pop-in 0.3s var(--spring); }
 #album[hidden] { display: none; }
-#album:not([hidden]) ~ #scrim { display: block; }
-#album h3 { display: flex; align-items: baseline; gap: 10px; padding: 0 2px; font-size: 16px; }
-#album h3 b { font-size: 13px; font-weight: 700; color: var(--ink-soft); }
-#album h3 b.full { color: var(--good); }
-.al-grid { flex: 1 1 auto; min-height: 120px; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 2px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 3px; }
-.al-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 7px 2px 5px; border-radius: 14px; color: var(--ink); transition: background 0.15s; }
-.al-cell:hover, .al-cell.sel { background: rgba(var(--tint-rgb), 0.09); }
-.al-cell.sel { box-shadow: inset 0 0 0 1.5px rgba(var(--tint-rgb), 0.3); }
-.al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.2; }
-.al-cell.vis .avatar { box-shadow: 0 0 0 2px #4a9790; }
+#album:not([hidden]) ~ #scrim { display: block; background: rgba(40, 30, 26, 0.52); }
+/* 封面：比纸大一圈的硬壳 */
+.bk { position: relative; width: 100%; padding: 8px 10px 10px; border-radius: 16px; background: linear-gradient(#cb7d65, #b4634d); box-shadow: 0 22px 50px rgba(50, 30, 20, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+.bk-in { position: relative; display: flex; height: min(500px, calc(100vh - 150px)); height: min(500px, calc(100dvh - 150px)); perspective: 2000px; touch-action: pan-y; }
+.bk-page { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 14px 22px 10px; overflow: hidden; color: var(--ink); background-color: rgb(var(--paper-rgb)); }
+/* 左页、右页：靠书脊的一边暗下去，外边留两道叠起来的纸边 */
+.bk-l, .bk-flip.back > :first-child, .bk-flip.fwd > :last-child { border-radius: 9px 2px 2px 9px; background-image: linear-gradient(to left, rgba(70, 45, 30, 0.16), rgba(70, 45, 30, 0.05) 6%, transparent 16%); box-shadow: inset 2px 0 0 rgba(70, 45, 30, 0.07), inset 4px 0 0 rgba(70, 45, 30, 0.035); }
+.bk-r, .bk-flip.fwd > :first-child, .bk-flip.back > :last-child { border-radius: 2px 9px 9px 2px; background-image: linear-gradient(to right, rgba(70, 45, 30, 0.16), rgba(70, 45, 30, 0.05) 6%, transparent 16%); box-shadow: inset -2px 0 0 rgba(70, 45, 30, 0.07), inset -4px 0 0 rgba(70, 45, 30, 0.035); }
+
+/* 翻起来的那一页：正面是原来的一页，背面是翻过去以后看到的一页 */
+.bk-flip { position: absolute; top: 0; bottom: 0; width: 50%; z-index: 2; transform-style: preserve-3d; pointer-events: none; }
+.bk-flip[hidden] { display: none; }
+.bk-flip > .bk-page { position: absolute; top: 0; right: 0; bottom: 0; left: 0; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.bk-flip > .bk-page:last-child { transform: rotateY(180deg); }
+.bk-flip > .bk-page::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; background: rgba(60, 40, 30, 0.2); opacity: 0; animation: bk-shade 0.6s ease-in-out; }
+.bk-flip.fwd { left: 50%; transform-origin: 0 50%; animation: bk-fwd 0.6s cubic-bezier(0.45, 0.05, 0.3, 1) forwards; }
+.bk-flip.back { left: 0; transform-origin: 100% 50%; animation: bk-back 0.6s cubic-bezier(0.45, 0.05, 0.3, 1) forwards; }
+@keyframes bk-fwd { to { transform: rotateY(-180deg); } }
+@keyframes bk-back { to { transform: rotateY(180deg); } }
+@keyframes bk-shade { 50% { opacity: 1; } }
+@keyframes bk-leaf-out { to { transform: rotateY(-92deg); } }
+@keyframes bk-leaf-in { from { transform: rotateY(-92deg); } }
+
+/* 页眉、页脚 */
+.bk-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 26px; padding-bottom: 6px; border-bottom: 1px solid rgba(var(--tint-rgb), 0.16); font-size: 12px; color: var(--ink-soft); }
+.bk-head span { font-weight: 700; letter-spacing: 0.12em; }
+.bk-head b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bk-head b.full { color: var(--good); }
+.bk-foot { flex: none; min-height: 18px; padding-top: 2px; font-size: 11px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bk-foot.l { text-align: left; }
+.bk-foot.r { text-align: right; }
+
+/* 目录：一页几个头像。res 住在岛上、vis 来做过客玩得尽兴（描一圈青绿）、now 正在做客还没尽兴（发灰）、off 没见过（剪影） */
+.al-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-template-rows: repeat(var(--rows), 1fr); gap: 2px; padding: 6px 0 2px; }
+.al-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 0; padding: 2px; border-radius: 14px; color: var(--ink); transition: background 0.15s, transform 0.2s var(--spring); }
+.al-cell:hover { background: rgba(var(--tint-rgb), 0.08); transform: translateY(-2px); }
+.al-cell .avatar { width: 68px; height: 68px; }
+.al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.2; }
+.al-cell.vis .avatar { box-shadow: 0 0 0 2.5px #4a9790; }
 .al-cell.now .avatar { opacity: 0.5; filter: saturate(0.35); }
-.al-cell.off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
-.al-cell.off .avatar svg { filter: brightness(0); opacity: 0.24; }
+.al-cell.off .avatar, .pf-hero.off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
+.al-cell.off .avatar svg, .pf-hero.off .avatar svg { filter: brightness(0); opacity: 0.24; }
 .al-cell.off span, .al-cell.now span { color: var(--ink-soft); }
-.al-info { flex: none; min-height: 58px; padding: 8px 12px 9px; border-radius: 12px; background: rgba(var(--tint-rgb), 0.07); font-size: 13px; line-height: 1.5; }
-.al-info b { margin-right: 8px; font-size: 14px; }
-.al-info em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
-.al-info em.res { color: var(--accent-deep); }
-.al-info em.vis { color: #3f8f88; }
-.al-info p { color: var(--ink-soft); }
+/* 说明那一页，和两页版式里凑数的空白页 */
+.al-guide { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 2px 4px; font-size: 13px; line-height: 1.65; }
+.al-guide h5, .pf-body h5 { font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent-deep); }
+.al-guide ul { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.al-guide li { display: flex; align-items: center; gap: 11px; }
+.al-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.08); }
+.al-dot.vis { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.08), 0 0 0 2.5px #4a9790; }
+.al-dot.now { opacity: 0.5; filter: saturate(0.35); }
+.al-dot.off { background: rgba(var(--tint-rgb), 0.2); box-shadow: none; }
+.al-end { margin-top: auto; padding-top: 10px; border-top: 1px dashed rgba(var(--tint-rgb), 0.22); font-size: 12px; color: var(--ink-soft); }
+.al-blank { flex: 1 1 auto; display: grid; place-items: center; color: rgba(var(--tint-rgb), 0.14); }
+.al-blank svg { width: 72px; height: 72px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 专页：一张贴上去的照片、名字、称号和一个章；另一边是介绍 */
+.pf-hero { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.pf-photo { position: relative; flex: none; padding: 9px 9px 0; border-radius: 4px; background: rgb(var(--raise-rgb)); box-shadow: 0 6px 16px rgba(60, 40, 30, 0.24), 0 0 0 1px rgba(var(--tint-rgb), 0.08); transform: rotate(-2.5deg); }
+.pf-photo::before { content: ""; position: absolute; left: 50%; top: -9px; width: 56px; height: 18px; margin-left: -28px; border-radius: 2px; background: rgba(242, 194, 97, 0.6); transform: rotate(3deg); }
+.pf-photo .avatar { width: 136px; height: 136px; border-radius: 3px; box-shadow: none; }
+.pf-photo i { display: block; height: 27px; line-height: 27px; text-align: center; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink-soft); }
+.pf-who { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; }
+.pf-who h4 { font-size: 21px; font-weight: 800; letter-spacing: 0.06em; line-height: 1.3; }
+.pf-who p { font-size: 13px; color: var(--ink-soft); }
+.pf-stamp { margin-top: 8px; padding: 1px 12px; border: 2px solid currentColor; border-radius: 7px; font-style: normal; font-size: 12px; font-weight: 800; letter-spacing: 0.2em; text-indent: 0.2em; white-space: nowrap; color: var(--accent-deep); opacity: 0.88; transform: rotate(-5deg); }
+.pf-stamp.vis { color: #4a9790; }
+.pf-stamp.now { color: var(--ink-soft); }
+.pf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 5px; padding: 14px 2px 4px; font-size: 13.5px; line-height: 1.75; scrollbar-width: thin; }
+.pf-body h5 { margin-top: 9px; }
+.pf-body h5:first-child { margin-top: 0; }
+.pf-body dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 7px; padding: 8px 12px; border-radius: 10px; background: rgba(var(--tint-rgb), 0.06); font-size: 13px; line-height: 1.6; }
+.pf-body dt { color: var(--ink-soft); white-space: nowrap; }
+.pf-body blockquote { padding-left: 12px; border-left: 3px solid rgba(var(--tint-rgb), 0.2); }
+.pf-hint { margin-top: 9px; font-size: 12.5px; color: var(--ink-soft); }
+.pf-one { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+
+/* 书外面的按钮：右上角合上书，底下一排翻页 */
+.bk-x { position: absolute; right: -12px; top: -12px; z-index: 3; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-soft); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.3); transition: transform 0.2s var(--spring), color 0.15s; }
+.bk-x:hover { color: var(--accent-deep); transform: scale(1.08); }
+.bk-x svg, .bk-nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.bk-bar { display: flex; align-items: center; gap: 10px; }
+.bk-nav, .bk-mid { height: 40px; border-radius: 20px; color: var(--ink); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.26); }
+.bk-nav { width: 40px; display: grid; place-items: center; transition: transform 0.2s var(--spring), color 0.15s, opacity 0.15s; }
+.bk-nav:hover { color: var(--accent-deep); transform: translateY(-2px); }
+.bk-nav:disabled { opacity: 0.4; pointer-events: none; }
+.bk-mid { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 116px; padding: 0 16px; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bk-index { margin-left: -8px; padding: 4px 10px; border-radius: 12px; font-weight: 700; color: var(--accent-deep); transition: background 0.15s; }
+.bk-index:hover { background: rgba(232, 132, 107, 0.14); }
+.bk-index[hidden] { display: none; }
+
+/* 竖着拿的手机：一次一页。翻页是这一页朝左掀走，或者上一页从左边盖回来 */
+#album[data-mode="tall"] { width: min(400px, calc(100vw - 24px)); gap: 10px; }
+#album[data-mode="tall"] .bk { padding: 7px 8px 9px; }
+#album[data-mode="tall"] .bk-in { height: min(540px, calc(100vh - 150px)); height: min(540px, calc(100dvh - 132px)); }
+#album[data-mode="tall"] .bk-l { display: none; }
+#album[data-mode="tall"] .bk-page { padding: 12px 16px 8px; border-radius: 4px 9px 9px 4px; }
+#album[data-mode="tall"] .bk-flip { left: 0; width: 100%; transform-origin: 0 50%; }
+#album[data-mode="tall"] .bk-flip > .bk-page:last-child { display: none; }
+#album[data-mode="tall"] .bk-flip.fwd { animation: bk-leaf-out 0.5s cubic-bezier(0.5, 0, 0.85, 0.6) forwards; }
+#album[data-mode="tall"] .bk-flip.back { animation: bk-leaf-in 0.5s cubic-bezier(0.15, 0.4, 0.5, 1) forwards; }
+#album[data-mode="tall"] .al-cell .avatar { width: 62px; height: 62px; }
+#album[data-mode="tall"] .bk-x { right: -6px; }
+#album[data-mode="tall"] .pf-hero { flex: none; flex-direction: row; justify-content: flex-start; gap: 20px; padding: 20px 8px 8px; }
+#album[data-mode="tall"] .pf-photo .avatar { width: 100px; height: 100px; }
+#album[data-mode="tall"] .pf-who { align-items: flex-start; text-align: left; }
+#album[data-mode="tall"] .pf-body { flex: none; overflow: visible; }
+
+/* 横着拿的手机：屏幕矮，书压扁一些，照片和头像都小一号 */
+#album[data-mode="flat"] { width: min(720px, calc(100vw - 96px)); gap: 6px; }
+#album[data-mode="flat"] .bk { padding: 6px 8px 8px; }
+#album[data-mode="flat"] .bk-in { height: calc(100vh - 80px); height: calc(100dvh - 80px); }
+#album[data-mode="flat"] .bk-page { padding: 8px 16px 4px; }
+#album[data-mode="flat"] .bk-head { min-height: 22px; padding-bottom: 3px; }
+#album[data-mode="flat"] .al-grid { padding: 2px 0 0; }
+#album[data-mode="flat"] .al-cell { gap: 4px; }
+#album[data-mode="flat"] .al-cell .avatar { width: 52px; height: 52px; }
+#album[data-mode="flat"] .al-cell span { font-size: 11.5px; }
+#album[data-mode="flat"] .al-guide { gap: 7px; padding-top: 8px; }
+#album[data-mode="flat"] .al-guide ul { gap: 6px; }
+#album[data-mode="flat"] .pf-hero { gap: 9px; }
+#album[data-mode="flat"] .pf-photo .avatar { width: 92px; height: 92px; }
+#album[data-mode="flat"] .pf-photo i { height: 20px; line-height: 20px; }
+#album[data-mode="flat"] .pf-who h4 { font-size: 17px; }
+#album[data-mode="flat"] .pf-stamp { margin-top: 3px; }
+#album[data-mode="flat"] .pf-body { padding: 8px 2px 0; font-size: 13px; line-height: 1.6; }
+#album[data-mode="flat"] .pf-body h5 { margin-top: 5px; }
+#album[data-mode="flat"] .pf-body h5:first-child { margin-top: 0; }
+#album[data-mode="flat"] .pf-body dl { margin-top: 4px; padding: 5px 12px; }
+#album[data-mode="flat"] .bk-nav, #album[data-mode="flat"] .bk-mid { height: 32px; }
+#album[data-mode="flat"] .bk-nav { width: 32px; }
 
 /* ---------- 工具栏 ---------- */
 
@@ -815,9 +927,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   body.dock #tutorial { top: 146px; bottom: auto; }
   /* 输入框放在上半屏，弹出键盘时不会被挡住 */
   #feedback, #backup { top: 8px; transform: translateX(-50%); animation: none; max-height: calc(100% - 16px); }
-  #credits, #album { max-height: calc(100% - 16px); }
-  #album { padding: 14px 10px 12px; }
-  .al-grid { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); }
+  #credits { max-height: calc(100% - 16px); }
   .start-card { padding: 0 20px; }
 }
 
