@@ -274,7 +274,7 @@ export class Visitors {
         this.visited.add(v.id);
         if (mode !== 'init') {
           g.ui.toast(t(first ? 'toast.guestNew' : 'toast.guestHappy', name), 3.5);
-          if (first) g.albumAdded();
+          if (first) g.albumAdded(v.id);
         }
       }
     });

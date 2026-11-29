@@ -205,6 +205,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 }
 .pr-delta.up { padding: 1px 7px; background: rgba(121, 181, 106, 0.22); color: var(--good); }
 .pr-delta.down { padding: 1px 7px; background: rgba(217, 112, 90, 0.18); color: var(--warn); }
+/* 繁荣度低于本级门槛时的那句说明；进度条的底色也换成偏红的 */
+.pr-low { margin-top: 3px; font-size: 12px; white-space: nowrap; color: var(--warn); }
+.pr-low:empty { display: none; }
+#prosper.low .pr-bar { background: rgba(217, 112, 90, 0.26); }
 .pr-next { margin-top: 3px; font-size: 12px; color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 0 10px; }
 .pr-next b { color: var(--ink); font-weight: 700; }
 .pr-next span + span::before { content: "· "; }
@@ -277,7 +281,10 @@ body.lowfx * { -webkit-backdrop-filter: none !important; backdrop-filter: none !
 .icon-btn:active { transform: scale(0.9); }
 .icon-btn.on { background: rgba(232, 132, 107, 0.2); color: var(--accent-deep); }
 
-#settings { position: absolute; right: 16px; top: 72px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; width: var(--set-w); }
+#settings { position: absolute; right: 16px; top: 72px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; width: var(--set-w); max-height: calc(100% - 80px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#settings > * { flex-shrink: 0; }
+/* 电脑上窗口矮：行距收一点，尽量一屏放完；再放不下就在面板里滚 */
+@media (min-width: 701px) and (min-height: 501px) and (max-height: 760px) { #settings { gap: 9px; padding: 11px 16px; } }
 #settings[hidden] { display: none; }
 #settings { z-index: 4; }
 /* 设置开着的时候垫一层看不见的幕：点设置以外的地方就把它关掉，这一下不会落到小岛上 */
@@ -363,29 +370,192 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .cr-list span { flex: none; color: var(--ink-soft); }
 .cr-body .s-note { margin-top: 0; }
 
-/* 图鉴：所有可能来岛上的人。住下的、来做客玩尽兴的点亮；没见过的只有一个剪影 */
-#album { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(540px, calc(100vw - 24px)); max-height: calc(100% - 32px); padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; animation: pop-in 0.3s var(--spring); z-index: 6; background: rgba(var(--paper-rgb), 0.97); }
+/* ---------- 图鉴：一本摊开的书（版式在 ui.js 的 AL_LAYOUT，写在 #album 的 data-mode 上） ----------
+   wide 电脑：左右两页；tall 竖着拿的手机：一次一页；flat 横着拿的手机：左右两页，矮一些 */
+#album { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(800px, calc(100vw - 44px)); display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 6; pointer-events: auto; outline: none; animation: pop-in 0.3s var(--spring); }
 #album[hidden] { display: none; }
-#album:not([hidden]) ~ #scrim { display: block; }
-#album h3 { display: flex; align-items: baseline; gap: 10px; padding: 0 2px; font-size: 16px; }
-#album h3 b { font-size: 13px; font-weight: 700; color: var(--ink-soft); }
-#album h3 b.full { color: var(--good); }
-.al-grid { flex: 1 1 auto; min-height: 120px; display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 2px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 3px; }
-.al-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 7px 2px 5px; border-radius: 14px; color: var(--ink); transition: background 0.15s; }
-.al-cell:hover, .al-cell.sel { background: rgba(var(--tint-rgb), 0.09); }
-.al-cell.sel { box-shadow: inset 0 0 0 1.5px rgba(var(--tint-rgb), 0.3); }
-.al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.2; }
-.al-cell.vis .avatar { box-shadow: 0 0 0 2px #4a9790; }
-.al-cell.now .avatar { opacity: 0.5; filter: saturate(0.35); }
-.al-cell.off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
-.al-cell.off .avatar svg { filter: brightness(0); opacity: 0.24; }
+#album:not([hidden]) ~ #scrim { display: block; background: rgba(40, 30, 26, 0.52); }
+/* 封面：比纸大一圈的硬壳 */
+.bk { position: relative; width: 100%; padding: 8px 10px 10px; border-radius: 16px; background: linear-gradient(#cb7d65, #b4634d); box-shadow: 0 22px 50px rgba(50, 30, 20, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+.bk-in { position: relative; display: flex; height: min(500px, calc(100vh - 150px)); height: min(500px, calc(100dvh - 150px)); perspective: 2000px; touch-action: pan-y; }
+.bk-page { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 14px 22px 10px; overflow: hidden; color: var(--ink); background-color: rgb(var(--paper-rgb)); }
+/* 左页、右页：靠书脊的一边暗下去，外边留两道叠起来的纸边 */
+.bk-l, .bk-flip.back > :first-child, .bk-flip.fwd > :last-child { border-radius: 9px 2px 2px 9px; background-image: linear-gradient(to left, rgba(70, 45, 30, 0.16), rgba(70, 45, 30, 0.05) 6%, transparent 16%); box-shadow: inset 2px 0 0 rgba(70, 45, 30, 0.07), inset 4px 0 0 rgba(70, 45, 30, 0.035); }
+.bk-r, .bk-flip.fwd > :first-child, .bk-flip.back > :last-child { border-radius: 2px 9px 9px 2px; background-image: linear-gradient(to right, rgba(70, 45, 30, 0.16), rgba(70, 45, 30, 0.05) 6%, transparent 16%); box-shadow: inset -2px 0 0 rgba(70, 45, 30, 0.07), inset -4px 0 0 rgba(70, 45, 30, 0.035); }
+
+/* 翻起来的那一页：正面是原来的一页，背面是翻过去以后看到的一页 */
+.bk-flip { position: absolute; top: 0; bottom: 0; width: 50%; z-index: 2; transform-style: preserve-3d; pointer-events: none; }
+.bk-flip[hidden] { display: none; }
+.bk-flip > .bk-page { position: absolute; top: 0; right: 0; bottom: 0; left: 0; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
+.bk-flip > .bk-page:last-child { transform: rotateY(180deg); }
+.bk-flip > .bk-page::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; background: rgba(60, 40, 30, 0.2); opacity: 0; animation: bk-shade 0.6s ease-in-out; }
+.bk-flip.fwd { left: 50%; transform-origin: 0 50%; animation: bk-fwd 0.6s cubic-bezier(0.45, 0.05, 0.3, 1) forwards; }
+.bk-flip.back { left: 0; transform-origin: 100% 50%; animation: bk-back 0.6s cubic-bezier(0.45, 0.05, 0.3, 1) forwards; }
+@keyframes bk-fwd { to { transform: rotateY(-180deg); } }
+@keyframes bk-back { to { transform: rotateY(180deg); } }
+@keyframes bk-shade { 50% { opacity: 1; } }
+@keyframes bk-leaf-out { to { transform: rotateY(-92deg); } }
+@keyframes bk-leaf-in { from { transform: rotateY(-92deg); } }
+
+/* 页眉、页脚 */
+.bk-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px; padding-bottom: 6px; border-bottom: 1px solid rgba(var(--tint-rgb), 0.16); font-size: 12px; color: var(--ink-soft); }
+.bk-head span { font-weight: 700; letter-spacing: 0.12em; }
+.bk-head b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bk-head b.full { color: var(--good); }
+/* 专页页眉左边：翻回目录 */
+.bk-back { display: inline-flex; align-items: center; gap: 1px; height: 26px; margin: -4px 0 -3px -7px; padding: 0 12px 0 5px; border-radius: 13px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent-deep); background: rgba(232, 132, 107, 0.15); transition: background 0.15s, transform 0.2s var(--spring); }
+.bk-back:hover { background: rgba(232, 132, 107, 0.28); transform: translateX(-2px); }
+.bk-back svg { width: 15px; height: 15px; }
+.bk-foot { flex: none; min-height: 18px; padding-top: 2px; font-size: 11px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bk-foot.l { text-align: left; }
+.bk-foot.r { text-align: right; }
+
+/* 目录：一页几个头像。res 住在岛上、vis 来做过客玩得尽兴（描一圈青绿）、now 正在做客还没尽兴（发灰）、off 没见过（剪影） */
+.al-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-template-rows: repeat(var(--rows), 1fr); gap: 2px; padding: 6px 0 2px; }
+.al-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 0; padding: 2px; border-radius: 14px; color: var(--ink); transition: background 0.15s, transform 0.2s var(--spring); }
+.al-cell:hover { background: rgba(var(--tint-rgb), 0.08); transform: translateY(-2px); }
+.al-cell .avatar { width: 68px; height: 68px; }
+.al-cell small { max-width: 100%; margin-top: -5px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; line-height: 1.25; text-align: center; color: var(--ink-soft); }
+/* 头像上的小记号：底下正中是评价的三颗点或者“几级”，右上角是“新” */
+.al-face { position: relative; flex: none; margin-bottom: 3px; }
+.al-face > i { position: absolute; display: flex; align-items: center; font-style: normal; white-space: nowrap; border-radius: 9px; }
+.al-pips, .al-lv { left: 50%; bottom: -6px; transform: translateX(-50%); background: rgb(var(--paper-rgb)); box-shadow: 0 1px 3px rgba(60, 40, 30, 0.26); }
+.al-pips { gap: 3px; padding: 3px 6px; }
+.al-pips b { width: 6px; height: 6px; border-radius: 50%; background: rgba(var(--tint-rgb), 0.2); }
+.al-pips b.on { background: var(--gold); }
+.al-lv { gap: 2px; padding: 1px 7px 1px 5px; font-size: 10.5px; font-weight: 700; line-height: 1.4; color: var(--ink-soft); }
+.al-lv svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.al-new { right: -9px; top: -4px; padding: 0 6px; font-size: 10.5px; font-weight: 800; line-height: 1.55; letter-spacing: 0.04em; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px rgb(var(--paper-rgb)); }
+/* 电脑上窗口太矮的时候，一格放不下称号 */
+@media (max-height: 620px) { .al-cell small { display: none; } }
+.al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.2; }
+.al-cell.vis .avatar, .al-guide .vis .avatar { box-shadow: 0 0 0 2.5px #4a9790; }
+.al-cell.now .avatar, .al-guide .now .avatar { opacity: 0.5; filter: saturate(0.35); }
+.al-cell.off .avatar, .pf-hero.off .avatar, .al-guide .off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
+.al-cell.off .avatar svg, .pf-hero.off .avatar svg, .al-guide .off .avatar svg { filter: brightness(0); opacity: 0.24; }
 .al-cell.off span, .al-cell.now span { color: var(--ink-soft); }
-.al-info { flex: none; min-height: 58px; padding: 8px 12px 9px; border-radius: 12px; background: rgba(var(--tint-rgb), 0.07); font-size: 13px; line-height: 1.5; }
-.al-info b { margin-right: 8px; font-size: 14px; }
-.al-info em { font-style: normal; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
-.al-info em.res { color: var(--accent-deep); }
-.al-info em.vis { color: #3f8f88; }
-.al-info p { color: var(--ink-soft); }
+/* 收录情况那一页（一条进度，四种样子各一行：样例头像、意思、人数），和两页版式里凑数的空白页 */
+.al-guide { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px 3px 4px; font-size: 13px; line-height: 1.65; scrollbar-width: thin; }
+.al-guide h5, .pf-body h5 { font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent-deep); }
+.al-bar { flex: none; display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(var(--tint-rgb), 0.12); }
+.al-bar i { display: block; height: 100%; }
+.al-bar .res { background: var(--accent); }
+.al-bar .vis { background: #4a9790; }
+.al-guide ul { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.al-guide li { display: flex; align-items: center; gap: 13px; }
+.al-guide li .avatar { flex: none; width: 42px; height: 42px; }
+.al-guide li > div:nth-child(2) { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.4; }
+.al-guide li b { font-size: 13px; font-weight: 700; }
+.al-guide li small { font-size: 11.5px; color: var(--ink-soft); }
+.al-guide li em { flex: none; min-width: 26px; text-align: right; font-style: normal; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.al-guide li.res em { color: var(--accent-deep); }
+.al-guide li.vis em { color: #4a9790; }
+.al-end { margin-top: auto; padding-top: 10px; border-top: 1px dashed rgba(var(--tint-rgb), 0.22); font-size: 12px; color: var(--ink-soft); }
+.al-blank { flex: 1 1 auto; display: grid; place-items: center; color: rgba(var(--tint-rgb), 0.14); }
+.al-blank svg { width: 72px; height: 72px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 专页：一张贴上去的照片、名字、称号和一个章；另一边是介绍 */
+.pf-hero { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; }
+.pf-photo { position: relative; flex: none; padding: 9px 9px 0; border-radius: 4px; background: rgb(var(--raise-rgb)); box-shadow: 0 6px 16px rgba(60, 40, 30, 0.24), 0 0 0 1px rgba(var(--tint-rgb), 0.08); transform: rotate(-2.5deg); }
+.pf-photo::before { content: ""; position: absolute; left: 50%; top: -9px; width: 56px; height: 18px; margin-left: -28px; border-radius: 2px; background: rgba(242, 194, 97, 0.6); transform: rotate(3deg); }
+.pf-photo .avatar { width: 136px; height: 136px; border-radius: 3px; box-shadow: none; }
+.pf-photo i { display: block; height: 27px; line-height: 27px; text-align: center; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--ink-soft); }
+.pf-who { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; }
+.pf-who h4 { font-size: 21px; font-weight: 800; letter-spacing: 0.06em; line-height: 1.3; }
+.pf-who p { font-size: 13px; color: var(--ink-soft); }
+.pf-stamp { margin-top: 8px; padding: 1px 12px; border: 2px solid currentColor; border-radius: 7px; font-style: normal; font-size: 12px; font-weight: 800; letter-spacing: 0.2em; text-indent: 0.2em; white-space: nowrap; color: var(--accent-deep); opacity: 0.88; transform: rotate(-5deg); }
+.pf-stamp.vis { color: #4a9790; }
+.pf-go { display: inline-flex; align-items: center; gap: 5px; margin-top: 14px; padding: 6px 15px 6px 11px; border-radius: 17px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--accent); box-shadow: 0 3px 8px rgba(214, 111, 87, 0.3); transition: background 0.15s, transform 0.2s var(--spring); }
+.pf-go:hover { background: var(--accent-deep); transform: translateY(-2px); }
+.pf-go svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pf-stamp.now { color: var(--ink-soft); }
+.pf-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 5px; padding: 14px 2px 4px; font-size: 13.5px; line-height: 1.75; scrollbar-width: thin; }
+.pf-body h5 { margin-top: 9px; }
+.pf-body h5:first-child { margin-top: 0; }
+.pf-body dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 7px; padding: 8px 12px; border-radius: 10px; background: rgba(var(--tint-rgb), 0.06); font-size: 13px; line-height: 1.6; }
+.pf-body dt { color: var(--ink-soft); white-space: nowrap; }
+.pf-body blockquote { padding-left: 12px; border-left: 3px solid rgba(var(--tint-rgb), 0.2); }
+.pf-hint { margin-top: 9px; font-size: 12.5px; color: var(--ink-soft); }
+.pf-one { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+
+/* 书外面的按钮：右上角合上书，底下一排翻页 */
+.bk-x { position: absolute; right: -12px; top: -12px; z-index: 3; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-soft); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.3); transition: transform 0.2s var(--spring), color 0.15s; }
+.bk-x:hover { color: var(--accent-deep); transform: scale(1.08); }
+.bk-x svg, .bk-nav svg, .bk-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.bk-bar { display: flex; align-items: center; gap: 10px; }
+.bk-nav, .bk-mid { height: 40px; border-radius: 20px; color: var(--ink); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.26); }
+.bk-nav { width: 40px; display: grid; place-items: center; transition: transform 0.2s var(--spring), color 0.15s, opacity 0.15s; }
+.bk-nav:hover { color: var(--accent-deep); transform: translateY(-2px); }
+.bk-nav:disabled { opacity: 0.4; pointer-events: none; }
+.bk-mid { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 116px; padding: 0 16px; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.bk-index { margin-left: -9px; padding: 4px 13px; border-radius: 13px; font-weight: 700; letter-spacing: 0.08em; color: #fff; background: var(--accent); transition: background 0.15s; }
+.bk-index:hover { background: var(--accent-deep); }
+.bk-index[hidden] { display: none; }
+
+/* 竖着拿的手机：一次一页。翻页是这一页朝左掀走，或者上一页从左边盖回来 */
+#album[data-mode="tall"] { width: min(400px, calc(100vw - 24px)); gap: 10px; }
+#album[data-mode="tall"] .bk { padding: 7px 8px 9px; }
+#album[data-mode="tall"] .bk-in { height: min(540px, calc(100vh - 150px)); height: min(540px, calc(100dvh - 132px)); }
+#album[data-mode="tall"] .bk-l { display: none; }
+#album[data-mode="tall"] .bk-page { padding: 12px 16px 8px; border-radius: 4px 9px 9px 4px; }
+#album[data-mode="tall"] .bk-flip { left: 0; width: 100%; transform-origin: 0 50%; }
+#album[data-mode="tall"] .bk-flip > .bk-page:last-child { display: none; }
+#album[data-mode="tall"] .bk-flip.fwd { animation: bk-leaf-out 0.5s cubic-bezier(0.5, 0, 0.85, 0.6) forwards; }
+#album[data-mode="tall"] .bk-flip.back { animation: bk-leaf-in 0.5s cubic-bezier(0.15, 0.4, 0.5, 1) forwards; }
+#album[data-mode="tall"] .al-cell .avatar { width: 62px; height: 62px; }
+#album[data-mode="tall"] .bk-x { right: -6px; }
+#album[data-mode="tall"] .pf-hero { flex: none; flex-direction: row; justify-content: flex-start; gap: 20px; padding: 20px 8px 8px; }
+#album[data-mode="tall"] .pf-photo .avatar { width: 100px; height: 100px; }
+#album[data-mode="tall"] .pf-who { align-items: flex-start; text-align: left; }
+#album[data-mode="tall"] .pf-go { margin-top: 12px; text-align: left; }
+#album[data-mode="tall"] .pf-body { flex: none; overflow: visible; }
+
+/* 横着拿的手机：屏幕矮，书压扁一些，照片和头像都小一号 */
+#album[data-mode="flat"] { width: min(720px, calc(100vw - 96px)); gap: 6px; }
+#album[data-mode="flat"] .bk { padding: 6px 8px 8px; }
+#album[data-mode="flat"] .bk-in { height: calc(100vh - 80px); height: calc(100dvh - 80px); }
+#album[data-mode="flat"] .bk-page { padding: 8px 16px 4px; }
+#album[data-mode="flat"] .bk-head { min-height: 22px; padding-bottom: 3px; }
+#album[data-mode="flat"] .al-grid { padding: 2px 0 0; }
+#album[data-mode="flat"] .al-cell { gap: 4px; }
+#album[data-mode="flat"] .al-cell .avatar { width: 52px; height: 52px; }
+#album[data-mode="flat"] .al-cell span { font-size: 11.5px; }
+#album[data-mode="flat"] .al-guide { gap: 6px; padding-top: 6px; }
+#album[data-mode="flat"] .al-guide ul { gap: 4px; }
+#album[data-mode="flat"] .al-guide li .avatar { width: 32px; height: 32px; }
+#album[data-mode="flat"] .al-guide li > div:nth-child(2) { line-height: 1.3; }
+#album[data-mode="flat"] .al-guide li em { font-size: 15px; }
+#album[data-mode="flat"] .al-end { padding-top: 4px; line-height: 1.4; }
+#album[data-mode="flat"] .bk-back { height: 22px; margin: -3px 0 -2px -7px; }
+#album[data-mode="flat"] .pf-hero { gap: 9px; }
+#album[data-mode="flat"] .pf-photo .avatar { width: 92px; height: 92px; }
+#album[data-mode="flat"] .pf-photo i { height: 20px; line-height: 20px; }
+#album[data-mode="flat"] .pf-who h4 { font-size: 17px; }
+#album[data-mode="flat"] .pf-stamp { margin-top: 3px; }
+#album[data-mode="flat"] .pf-go { margin-top: 5px; padding: 4px 13px 4px 9px; }
+/* 多了一颗按钮，照片再小一号才放得下 */
+#album[data-mode="flat"] .pf-hero.go { gap: 7px; }
+#album[data-mode="flat"] .pf-hero.go .pf-photo .avatar { width: 76px; height: 76px; }
+#album[data-mode="flat"] .pf-hero.go .pf-photo i { height: 18px; line-height: 18px; }
+#album[data-mode="flat"] .pf-body { padding: 8px 2px 0; font-size: 13px; line-height: 1.6; }
+#album[data-mode="flat"] .pf-body h5 { margin-top: 5px; }
+#album[data-mode="flat"] .pf-body h5:first-child { margin-top: 0; }
+#album[data-mode="flat"] .pf-body dl { margin-top: 4px; padding: 5px 12px; }
+#album[data-mode="flat"] .bk-nav, #album[data-mode="flat"] .bk-mid { height: 32px; }
+#album[data-mode="flat"] .bk-nav { width: 32px; }
+/* 横屏一格很窄：名字长的（英文、日文）折成两行，不截掉 */
+#album[data-mode="flat"] .al-cell span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+/* 横屏又窄：收录情况那一页最底下那句话省掉，四行说明才放得下 */
+@media (max-height: 500px) and (max-width: 700px) {
+  #album[data-mode="flat"] .al-end { display: none; }
+}
+/* 横屏又特别矮（高 340 以下）：专页左边的照片再小一号，不然按钮会被裁掉 */
+@media (max-height: 340px) {
+  #album[data-mode="flat"] .pf-photo .avatar, #album[data-mode="flat"] .pf-hero.go .pf-photo .avatar { width: 54px; height: 54px; }
+  #album[data-mode="flat"] .pf-photo i, #album[data-mode="flat"] .pf-hero.go .pf-photo i { height: 16px; line-height: 16px; }
+  #album[data-mode="flat"] .pf-who h4 { font-size: 15px; }
+  #album[data-mode="flat"] .bk-foot:empty { min-height: 4px; }
+}
 
 /* ---------- 工具栏 ---------- */
 
@@ -420,7 +590,7 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .tool img { width: calc(var(--tool) - 14px); height: calc(var(--tool) - 14px); display: block; pointer-events: none; filter: drop-shadow(0 3px 3px rgba(90, 60, 40, 0.18)); transition: transform 0.22s var(--spring); }
 .tool .name { font-size: 12px; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* 英文的名字长：字号小一点，按钮窄的时候放不下就省略，鼠标移上去的提示里有全名 */
-:lang(en) .tool .name { font-size: 11px; letter-spacing: -0.02em; }
+:lang(en) .tool .name { font-size: 11px; letter-spacing: -0.035em; }
 :lang(ja) .tool .name { font-size: 11px; }
 .tool .key {
   position: absolute; left: 4px; top: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 6px;
@@ -604,7 +774,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   /* 小岛等级：平时只有等级、进度条和数字；指上去才写出下一级会带来什么 */
   #prosper { left: 16px; top: 16px; transform: none; z-index: 3; width: var(--wish-w); max-width: none; padding: 9px 14px 10px; }
   /* 展开时往右长，尽量只多出一行，免得盖住下面的居民数 */
-  #prosper:hover { width: max-content; min-width: var(--wish-w); max-width: calc(100vw - 32px); }
+  #prosper:hover, #prosper.low { width: max-content; min-width: var(--wish-w); max-width: calc(100vw - 32px); }
   #prosper.bump { animation: bump-s 0.5s var(--spring); }
   .pr-bar { min-width: 30px; }
   #pr-num, .pr-next { display: none; }
@@ -630,6 +800,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   .wish-top { min-height: 30px; }
   .wish-top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wish .tier { flex: none; }
+  :lang(en) .wish:not(:hover) .tier, :lang(ja) .wish:not(:hover) .tier { display: none; }
   .wish .wish-text { margin-top: 0; }
   .wish .wish-need { display: none; }
   .wish:hover .wish-need { display: block; }
@@ -703,7 +874,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   .pr-row { gap: 7px; flex: 1; min-width: 0; }
   .pr-lv { font-size: 13px; }
   .pr-bar { min-width: 0; width: 34px; flex: 0 1 34px; }
-  .pr-next, #pr-num { display: none; }
+  .pr-next, .pr-low, #pr-num { display: none; }
   #pr-num-s { display: inline; font-size: 12px; }
   .pr-delta { position: absolute; right: -4px; top: -9px; box-shadow: 0 2px 6px rgba(90, 60, 40, 0.2); }
   .pr-delta.up { background: #e2f0da; color: #4f8a42; }
@@ -747,6 +918,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   .tool { flex: none; }
   .tool.on { transform: translateY(-3px); }
   .tool .name { display: block; font-size: 11px; }
+  :lang(en) .tool .name, :lang(ja) .tool .name { font-size: 10px; letter-spacing: -0.04em; }
   .tb-sep { margin: 4px 7px; }
   #acts { display: grid; grid-template-columns: 40px; gap: 2px; }
   .tool.act[data-id="undo"], .tool.act[data-id="redo"] { display: none; }
@@ -815,10 +987,14 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   body.dock #tutorial { top: 146px; bottom: auto; }
   /* 输入框放在上半屏，弹出键盘时不会被挡住 */
   #feedback, #backup { top: 8px; transform: translateX(-50%); animation: none; max-height: calc(100% - 16px); }
-  #credits, #album { max-height: calc(100% - 16px); }
-  #album { padding: 14px 10px 12px; }
-  .al-grid { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); }
+  #credits { max-height: calc(100% - 16px); }
   .start-card { padding: 0 20px; }
+}
+
+/* 很窄的手机（宽 340 以下）：顶上那一排挤不下，繁荣度只留等级和数字；分页收窄，免得把转镜头的按钮顶出屏幕 */
+@media (max-width: 340px) {
+  .pr-bar { display: none; }
+  body.dock .tab { padding: 5px 9px; }
 }
 
 /* 横着拿手机：屏幕矮，头像排进顶上那一排，分页挪到工具栏左边，给中间的小岛腾地方 */

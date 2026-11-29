@@ -560,7 +560,7 @@ const keyOf = (h) => `${h.x},${h.z},${h.level}`;
 // ---------- 居民模板 ----------
 // recipe(x, z)：在某个空位上最省事的几种盖法，用来在居民到来前确认"岛上盖得出来"
 // look：小人和头像的样子。body 衣服、hair 头发、style 发型、hat 帽子、tint 帽子（草帽是帽带）的颜色
-// 名字和台词在文字表里（res.<id>.name / wish / ask / almost / happy），模板定义完之后统一接上
+// 名字和台词在文字表里（res.<id>.name / wish / ask / almost / happy，图鉴用的 title / bio），模板定义完之后统一接上
 
 const around = (x, z, fn) => DIRS.map((d, k) => fn(x + d.x, z + d.z, k));
 const balconyRecipe = (d) => (x, z) => [[['room', x, z], ['room', x, z], ['balcony', x, z, { level: 1, dir: d }]]];
@@ -997,7 +997,7 @@ export const ARCHETYPES = {
 for (const [id, a] of Object.entries(ARCHETYPES)) {
   a.id = id;
   if (!a.needs) a.needs = [];
-  for (const k of ['name', 'wish', 'ask', 'almost', 'happy']) {
+  for (const k of ['name', 'wish', 'ask', 'almost', 'happy', 'title', 'bio']) {
     Object.defineProperty(a, k, { get: () => t(`res.${id}.${k}`), enumerable: true });
   }
 }

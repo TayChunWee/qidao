@@ -25,6 +25,7 @@
       <span class="pr-num" id="pr-num-s"></span>
       <span class="pr-delta" id="pr-delta"></span>
     </div>
+    <div class="pr-low" id="pr-low"></div>
     <div class="pr-next" id="pr-next"></div>
   </div>
 
@@ -107,11 +108,20 @@
     <div class="cr-body" id="cr-body"></div>
     <div class="tut-foot"><span class="fb-msg" id="cr-ver"></span><button class="tut-next" id="cr-close" data-i18n="cr.close"></button></div>
   </div>
-  <div class="panel" id="album" hidden>
-    <h3><span data-i18n="al.title"></span><b id="al-count"></b></h3>
-    <div class="al-grid" id="al-grid"></div>
-    <div class="al-info" id="al-info"></div>
-    <div class="tut-foot"><span class="fb-msg" id="al-note"></span><button class="tut-next" id="al-close" data-i18n="cr.close"></button></div>
+  <div id="album" tabindex="-1" hidden>
+    <div class="bk">
+      <div class="bk-in" id="al-book">
+        <div class="bk-page bk-l" id="al-l"></div>
+        <div class="bk-page bk-r" id="al-r"></div>
+        <div class="bk-flip" id="al-flip" hidden><div class="bk-page" id="al-f"></div><div class="bk-page" id="al-b"></div></div>
+      </div>
+      <button class="bk-x" id="al-close"></button>
+    </div>
+    <div class="bk-bar">
+      <button class="bk-nav" id="al-prev"></button>
+      <div class="bk-mid"><button class="bk-index" id="al-index" data-i18n="al.index"></button><span id="al-pos"></span></div>
+      <button class="bk-nav" id="al-next"></button>
+    </div>
   </div>
   <div id="scrim"></div>
   <div id="levelup"></div>
