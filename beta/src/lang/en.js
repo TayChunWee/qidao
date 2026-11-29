@@ -280,6 +280,8 @@ const dict = {
   'pr.num': (p, to) => (to === null ? `Prosperity ${p}` : `Prosperity ${p} / ${to}`),
   'pr.to': (to) => `At ${to}`,
   'pr.done': 'Your island is complete. The rest is up to you',
+  'pr.low': "Your level won't drop. Earn it back to level up again",
+  'toast.prLow': (n) => `Prosperity fell below ${n}. Your level won't drop; earn it back to level up again`,
   'lu.kicker': (p) => `Prosperity ${p}`,
   'lu.title': (n) => `Your island reached level ${n}`,
   'lu.final': 'Your island is complete',

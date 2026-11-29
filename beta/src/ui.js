@@ -700,6 +700,11 @@ export class UI {
     this.prNumS = $('#pr-num-s'); // 手机上地方小，只写数字
     this.prDelta = $('#pr-delta');
     this.prNext = $('#pr-next');
+    this.prLowEl = $('#pr-low');
+    // 繁荣度掉到本级门槛以下时，点一下（手机上那一块放不下字）再说一遍是怎么回事
+    this.prosper.addEventListener('click', () => {
+      if (this.prLow) this.toast(t('toast.prLow', this.prFrom), 6);
+    });
   }
 
   setVolumes(music, sfx) {
@@ -843,6 +848,13 @@ export class UI {
       this.prFill.style.width = `${Math.max(0, Math.min(1, (p - from) / (to - from))) * 100}%`;
       this.prNext.innerHTML = `<b>${t('pr.to', to)}</b>${next.map((line) => `<span>${line}</span>`).join('')}`;
     }
+    // 繁荣度掉到本级门槛以下：等级不降，进度条空着。写一句说明，免得玩家以为出了错；刚掉下去的那一下再用提示条说一遍
+    const low = to !== null && p < from;
+    this.prosper.classList.toggle('low', low);
+    this.prLowEl.textContent = low ? t('pr.low') : '';
+    if (low && this.prLow === false) this.toast(t('toast.prLow', from), 6);
+    this.prLow = low;
+    this.prFrom = from;
     if (this.lastP !== undefined && p > this.lastP) {
       this.prosper.classList.remove('bump');
       void this.prosper.offsetWidth;
@@ -1140,7 +1152,7 @@ export class UI {
         const fresh = this.albumIsNew(p) ? `<i class="al-new">${t('al.new')}</i>` : '';
         return (
           `<button class="al-cell ${p.state}" data-id="${p.id}">` +
-          `<div class="al-face"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>${mark}${fresh}</div>` +
+          `<div class="al-face"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, p.face)}</div>${mark}${fresh}</div>` +
           `<span>${known ? p.name : t('al.unknown')}</span>${wide && known ? `<small>${p.title}</small>` : ''}</button>`
         );
       });
@@ -1166,7 +1178,7 @@ export class UI {
   albumHero(p) {
     const known = p.state !== 'off';
     return (
-      `<div class="pf-hero ${p.state}${p.go ? ' go' : ''}"><div class="pf-photo"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>` +
+      `<div class="pf-hero ${p.state}${p.go ? ' go' : ''}"><div class="pf-photo"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, p.face)}</div>` +
       `<i>No.${String(p.no).padStart(2, '0')}</i></div><div class="pf-who"><h4>${known ? p.name : t('al.unknown')}</h4>` +
       `<p>${known ? p.title : t('al.off')}</p>${known ? `<em class="pf-stamp ${p.state}">${t(`al.stamp.${p.state}`)}</em>` : ''}` +
       `${p.go ? `<button class="pf-go" data-id="${p.id}">${ICON.tags}${t(`al.go.${p.go}`)}</button>` : ''}</div></div>`

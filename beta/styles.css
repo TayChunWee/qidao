@@ -205,6 +205,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 }
 .pr-delta.up { padding: 1px 7px; background: rgba(121, 181, 106, 0.22); color: var(--good); }
 .pr-delta.down { padding: 1px 7px; background: rgba(217, 112, 90, 0.18); color: var(--warn); }
+/* 繁荣度低于本级门槛时的那句说明；进度条的底色也换成偏红的 */
+.pr-low { margin-top: 3px; font-size: 12px; white-space: nowrap; color: var(--warn); }
+.pr-low:empty { display: none; }
+#prosper.low .pr-bar { background: rgba(217, 112, 90, 0.26); }
 .pr-next { margin-top: 3px; font-size: 12px; color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 0 10px; }
 .pr-next b { color: var(--ink); font-weight: 700; }
 .pr-next span + span::before { content: "· "; }
@@ -277,7 +281,10 @@ body.lowfx * { -webkit-backdrop-filter: none !important; backdrop-filter: none !
 .icon-btn:active { transform: scale(0.9); }
 .icon-btn.on { background: rgba(232, 132, 107, 0.2); color: var(--accent-deep); }
 
-#settings { position: absolute; right: 16px; top: 72px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; width: var(--set-w); }
+#settings { position: absolute; right: 16px; top: 72px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; width: var(--set-w); max-height: calc(100% - 80px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+#settings > * { flex-shrink: 0; }
+/* 电脑上窗口矮：行距收一点，尽量一屏放完；再放不下就在面板里滚 */
+@media (min-width: 701px) and (min-height: 501px) and (max-height: 760px) { #settings { gap: 9px; padding: 11px 16px; } }
 #settings[hidden] { display: none; }
 #settings { z-index: 4; }
 /* 设置开着的时候垫一层看不见的幕：点设置以外的地方就把它关掉，这一下不会落到小岛上 */
@@ -536,6 +543,19 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 #album[data-mode="flat"] .pf-body dl { margin-top: 4px; padding: 5px 12px; }
 #album[data-mode="flat"] .bk-nav, #album[data-mode="flat"] .bk-mid { height: 32px; }
 #album[data-mode="flat"] .bk-nav { width: 32px; }
+/* 横屏一格很窄：名字长的（英文、日文）折成两行，不截掉 */
+#album[data-mode="flat"] .al-cell span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+/* 横屏又窄：收录情况那一页最底下那句话省掉，四行说明才放得下 */
+@media (max-height: 500px) and (max-width: 700px) {
+  #album[data-mode="flat"] .al-end { display: none; }
+}
+/* 横屏又特别矮（高 340 以下）：专页左边的照片再小一号，不然按钮会被裁掉 */
+@media (max-height: 340px) {
+  #album[data-mode="flat"] .pf-photo .avatar, #album[data-mode="flat"] .pf-hero.go .pf-photo .avatar { width: 54px; height: 54px; }
+  #album[data-mode="flat"] .pf-photo i, #album[data-mode="flat"] .pf-hero.go .pf-photo i { height: 16px; line-height: 16px; }
+  #album[data-mode="flat"] .pf-who h4 { font-size: 15px; }
+  #album[data-mode="flat"] .bk-foot:empty { min-height: 4px; }
+}
 
 /* ---------- 工具栏 ---------- */
 
@@ -570,7 +590,7 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .tool img { width: calc(var(--tool) - 14px); height: calc(var(--tool) - 14px); display: block; pointer-events: none; filter: drop-shadow(0 3px 3px rgba(90, 60, 40, 0.18)); transition: transform 0.22s var(--spring); }
 .tool .name { font-size: 12px; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* 英文的名字长：字号小一点，按钮窄的时候放不下就省略，鼠标移上去的提示里有全名 */
-:lang(en) .tool .name { font-size: 11px; letter-spacing: -0.02em; }
+:lang(en) .tool .name { font-size: 11px; letter-spacing: -0.035em; }
 :lang(ja) .tool .name { font-size: 11px; }
 .tool .key {
   position: absolute; left: 4px; top: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 6px;
@@ -754,7 +774,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   /* 小岛等级：平时只有等级、进度条和数字；指上去才写出下一级会带来什么 */
   #prosper { left: 16px; top: 16px; transform: none; z-index: 3; width: var(--wish-w); max-width: none; padding: 9px 14px 10px; }
   /* 展开时往右长，尽量只多出一行，免得盖住下面的居民数 */
-  #prosper:hover { width: max-content; min-width: var(--wish-w); max-width: calc(100vw - 32px); }
+  #prosper:hover, #prosper.low { width: max-content; min-width: var(--wish-w); max-width: calc(100vw - 32px); }
   #prosper.bump { animation: bump-s 0.5s var(--spring); }
   .pr-bar { min-width: 30px; }
   #pr-num, .pr-next { display: none; }
@@ -780,6 +800,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   .wish-top { min-height: 30px; }
   .wish-top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wish .tier { flex: none; }
+  :lang(en) .wish:not(:hover) .tier, :lang(ja) .wish:not(:hover) .tier { display: none; }
   .wish .wish-text { margin-top: 0; }
   .wish .wish-need { display: none; }
   .wish:hover .wish-need { display: block; }
@@ -853,7 +874,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   .pr-row { gap: 7px; flex: 1; min-width: 0; }
   .pr-lv { font-size: 13px; }
   .pr-bar { min-width: 0; width: 34px; flex: 0 1 34px; }
-  .pr-next, #pr-num { display: none; }
+  .pr-next, .pr-low, #pr-num { display: none; }
   #pr-num-s { display: inline; font-size: 12px; }
   .pr-delta { position: absolute; right: -4px; top: -9px; box-shadow: 0 2px 6px rgba(90, 60, 40, 0.2); }
   .pr-delta.up { background: #e2f0da; color: #4f8a42; }
@@ -897,6 +918,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   .tool { flex: none; }
   .tool.on { transform: translateY(-3px); }
   .tool .name { display: block; font-size: 11px; }
+  :lang(en) .tool .name, :lang(ja) .tool .name { font-size: 10px; letter-spacing: -0.04em; }
   .tb-sep { margin: 4px 7px; }
   #acts { display: grid; grid-template-columns: 40px; gap: 2px; }
   .tool.act[data-id="undo"], .tool.act[data-id="redo"] { display: none; }
@@ -967,6 +989,12 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   #feedback, #backup { top: 8px; transform: translateX(-50%); animation: none; max-height: calc(100% - 16px); }
   #credits { max-height: calc(100% - 16px); }
   .start-card { padding: 0 20px; }
+}
+
+/* 很窄的手机（宽 340 以下）：顶上那一排挤不下，繁荣度只留等级和数字；分页收窄，免得把转镜头的按钮顶出屏幕 */
+@media (max-width: 340px) {
+  .pr-bar { display: none; }
+  body.dock .tab { padding: 5px 9px; }
 }
 
 /* 横着拿手机：屏幕矮，头像排进顶上那一排，分页挪到工具栏左边，给中间的小岛腾地方 */

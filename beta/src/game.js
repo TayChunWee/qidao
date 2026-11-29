@@ -566,6 +566,8 @@ export class Game {
       return {
         id: a.id,
         go,
+        // 头像上的表情：住在岛上的照现在的评价，来做过客、玩得尽兴的是大笑，正在做客的照旅客现在的评价
+        face: state === 'res' ? (res ? res.tier : 0) : state === 'vis' ? 3 : state === 'now' ? (stay ? stay.tier : 0) : 1,
         no: i + 1,
         look: a.look,
         name: a.name,
