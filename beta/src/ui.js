@@ -959,7 +959,7 @@ export class UI {
 
   // ---------- 图鉴 ----------
   // 一本摊开的书。电脑和横着拿的手机上一次看左右两页，竖着拿的手机上一次看一页。
-  // 前面是目录（一页几个头像），最后是一页说明；点头像翻到那个人的专页，专页之间可以接着往前往后翻。
+  // 前面是目录（一页几个头像），最后一页是收录情况；点头像翻到那个人的专页，专页之间可以接着往前往后翻，左上角和底下都能翻回目录。
   // this.al.view：现在翻到哪儿。{ kind: 'index', at } 是目录的第几摊（单页版式里是第几页），{ kind: 'person', id } 是某个人的专页
 
   buildAlbum(settingsPanel) {
@@ -989,8 +989,13 @@ export class UI {
     });
     const book = $('#al-book');
     book.addEventListener('click', (e) => {
+      if (performance.now() - this.al.swiped < 350) return;
+      if (e.target.closest('.bk-back')) {
+        this.albumToIndex();
+        return;
+      }
       const cell = e.target.closest('.al-cell');
-      if (!cell || performance.now() - this.al.swiped < 350) return;
+      if (!cell) return;
       this.albumGo({ kind: 'person', id: cell.dataset.id }, 1);
     });
     // 在书上左右划一下也翻页（上下划是滚动那一页，不算）
@@ -1084,7 +1089,7 @@ export class UI {
     this.albumGo({ kind: 'index', at: lay.two ? Math.floor(page / 2) : page }, -1);
   }
 
-  // 目录的每一页。头像一页排满了换下一页，最后是说明；两页版式里凑成双数
+  // 目录的每一页。头像一页排满了换下一页，最后是收录情况；两页版式里凑成双数
   albumIndexPages(list, lay) {
     const per = lay.cols * lay.rows;
     const lit = list.filter((p) => p.state === 'res' || p.state === 'vis').length;
@@ -1109,8 +1114,18 @@ export class UI {
       });
       frame(`<div class="al-grid" style="--cols:${lay.cols};--rows:${lay.rows}">${cells.join('')}</div>`);
     }
-    const marks = ['res', 'vis', 'now', 'off'].map((s) => `<li><i class="al-dot ${s}"></i>${t(`al.${s}`)}</li>`).join('');
-    frame(`<div class="al-guide"><h5>${t('al.guide')}</h5><p>${t('al.tip')}</p><ul>${marks}</ul><p class="al-end">${t(full ? 'al.full' : 'al.note')}</p></div>`);
+    // 最后一页：收录情况。同一张脸照四种样子各画一遍（挑一位住在岛上的人来示范），旁边写这种样子是什么意思、现在有几位；
+    // 上面一条进度：珊瑚色是住在岛上的，青绿是来做过客的
+    const tally = { res: 0, vis: 0, now: 0, off: 0 };
+    for (const p of list) tally[p.state]++;
+    const demo = list.find((p) => p.state === 'res') || list[0];
+    const rows = ['res', 'vis', 'now', 'off'].map(
+      (s) =>
+        `<li class="${s}"><div class="avatar" style="--c:${demo.look.body}">${avatar(demo.id, demo.look, s === 'off' ? 1 : 3)}</div>` +
+        `<div><b>${t(`al.${s}`)}</b><small>${t(`al.${s}.d`)}</small></div><em>${tally[s]}</em></li>`,
+    );
+    const bar = ['res', 'vis'].map((s) => `<i class="${s}" style="width:${(tally[s] / list.length) * 100}%"></i>`).join('');
+    frame(`<div class="al-guide"><h5>${t('al.guide')}</h5><div class="al-bar">${bar}</div><ul>${rows.join('')}</ul><p class="al-end">${t(full ? 'al.full' : 'al.note')}</p></div>`);
     if (lay.two && pages.length % 2) pages.push(`<div class="al-blank">${ICON.album}</div>`);
     return pages;
   }
@@ -1150,10 +1165,12 @@ export class UI {
     if (p) {
       const state = `<b>${t(`al.${p.state}`)}</b>`;
       const pos = `${p.no} / ${list.length}`;
-      if (!lay.two) return { view, l: '', r: `<div class="bk-head"><span>${t('al.title')}</span>${state}</div><div class="pf-one">${this.albumHero(p)}${this.albumBody(p)}</div>`, pos };
+      // 专页的页眉左边不写书名，放一颗翻回目录的按钮
+      const back = `<button class="bk-back">${ICON.left}${t('al.index')}</button>`;
+      if (!lay.two) return { view, l: '', r: `<div class="bk-head">${back}${state}</div><div class="pf-one">${this.albumHero(p)}${this.albumBody(p)}</div>`, pos };
       return {
         view,
-        l: `<div class="bk-head"><span>${t('al.title')}</span></div>${this.albumHero(p)}<div class="bk-foot l"></div>`,
+        l: `<div class="bk-head">${back}</div>${this.albumHero(p)}<div class="bk-foot l"></div>`,
         r: `<div class="bk-head"><span></span>${state}</div>${this.albumBody(p)}<div class="bk-foot r"></div>`,
         pos,
       };

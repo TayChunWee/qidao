@@ -391,10 +391,14 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 @keyframes bk-leaf-in { from { transform: rotateY(-92deg); } }
 
 /* 页眉、页脚 */
-.bk-head { flex: none; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 26px; padding-bottom: 6px; border-bottom: 1px solid rgba(var(--tint-rgb), 0.16); font-size: 12px; color: var(--ink-soft); }
+.bk-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px; padding-bottom: 6px; border-bottom: 1px solid rgba(var(--tint-rgb), 0.16); font-size: 12px; color: var(--ink-soft); }
 .bk-head span { font-weight: 700; letter-spacing: 0.12em; }
 .bk-head b { font-weight: 700; font-variant-numeric: tabular-nums; }
 .bk-head b.full { color: var(--good); }
+/* 专页页眉左边：翻回目录 */
+.bk-back { display: inline-flex; align-items: center; gap: 1px; height: 26px; margin: -4px 0 -3px -7px; padding: 0 12px 0 5px; border-radius: 13px; font-size: 12.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent-deep); background: rgba(232, 132, 107, 0.15); transition: background 0.15s, transform 0.2s var(--spring); }
+.bk-back:hover { background: rgba(232, 132, 107, 0.28); transform: translateX(-2px); }
+.bk-back svg { width: 15px; height: 15px; }
 .bk-foot { flex: none; min-height: 18px; padding-top: 2px; font-size: 11px; text-align: center; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .bk-foot.l { text-align: left; }
 .bk-foot.r { text-align: right; }
@@ -405,20 +409,27 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .al-cell:hover { background: rgba(var(--tint-rgb), 0.08); transform: translateY(-2px); }
 .al-cell .avatar { width: 68px; height: 68px; }
 .al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.2; }
-.al-cell.vis .avatar { box-shadow: 0 0 0 2.5px #4a9790; }
-.al-cell.now .avatar { opacity: 0.5; filter: saturate(0.35); }
-.al-cell.off .avatar, .pf-hero.off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
-.al-cell.off .avatar svg, .pf-hero.off .avatar svg { filter: brightness(0); opacity: 0.24; }
+.al-cell.vis .avatar, .al-guide .vis .avatar { box-shadow: 0 0 0 2.5px #4a9790; }
+.al-cell.now .avatar, .al-guide .now .avatar { opacity: 0.5; filter: saturate(0.35); }
+.al-cell.off .avatar, .pf-hero.off .avatar, .al-guide .off .avatar { background: rgba(var(--tint-rgb), 0.1); box-shadow: none; }
+.al-cell.off .avatar svg, .pf-hero.off .avatar svg, .al-guide .off .avatar svg { filter: brightness(0); opacity: 0.24; }
 .al-cell.off span, .al-cell.now span { color: var(--ink-soft); }
-/* 说明那一页，和两页版式里凑数的空白页 */
-.al-guide { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 2px 4px; font-size: 13px; line-height: 1.65; }
+/* 收录情况那一页（一条进度，四种样子各一行：样例头像、意思、人数），和两页版式里凑数的空白页 */
+.al-guide { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px 3px 4px; font-size: 13px; line-height: 1.65; scrollbar-width: thin; }
 .al-guide h5, .pf-body h5 { font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; color: var(--accent-deep); }
-.al-guide ul { list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.al-guide li { display: flex; align-items: center; gap: 11px; }
-.al-dot { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.08); }
-.al-dot.vis { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.08), 0 0 0 2.5px #4a9790; }
-.al-dot.now { opacity: 0.5; filter: saturate(0.35); }
-.al-dot.off { background: rgba(var(--tint-rgb), 0.2); box-shadow: none; }
+.al-bar { flex: none; display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(var(--tint-rgb), 0.12); }
+.al-bar i { display: block; height: 100%; }
+.al-bar .res { background: var(--accent); }
+.al-bar .vis { background: #4a9790; }
+.al-guide ul { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.al-guide li { display: flex; align-items: center; gap: 13px; }
+.al-guide li .avatar { flex: none; width: 42px; height: 42px; }
+.al-guide li > div:nth-child(2) { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.4; }
+.al-guide li b { font-size: 13px; font-weight: 700; }
+.al-guide li small { font-size: 11.5px; color: var(--ink-soft); }
+.al-guide li em { flex: none; min-width: 26px; text-align: right; font-style: normal; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.al-guide li.res em { color: var(--accent-deep); }
+.al-guide li.vis em { color: #4a9790; }
 .al-end { margin-top: auto; padding-top: 10px; border-top: 1px dashed rgba(var(--tint-rgb), 0.22); font-size: 12px; color: var(--ink-soft); }
 .al-blank { flex: 1 1 auto; display: grid; place-items: center; color: rgba(var(--tint-rgb), 0.14); }
 .al-blank svg { width: 72px; height: 72px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -447,15 +458,15 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 /* 书外面的按钮：右上角合上书，底下一排翻页 */
 .bk-x { position: absolute; right: -12px; top: -12px; z-index: 3; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-soft); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.3); transition: transform 0.2s var(--spring), color 0.15s; }
 .bk-x:hover { color: var(--accent-deep); transform: scale(1.08); }
-.bk-x svg, .bk-nav svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.bk-x svg, .bk-nav svg, .bk-back svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .bk-bar { display: flex; align-items: center; gap: 10px; }
 .bk-nav, .bk-mid { height: 40px; border-radius: 20px; color: var(--ink); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(60, 40, 30, 0.26); }
 .bk-nav { width: 40px; display: grid; place-items: center; transition: transform 0.2s var(--spring), color 0.15s, opacity 0.15s; }
 .bk-nav:hover { color: var(--accent-deep); transform: translateY(-2px); }
 .bk-nav:disabled { opacity: 0.4; pointer-events: none; }
 .bk-mid { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 116px; padding: 0 16px; font-size: 13px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-.bk-index { margin-left: -8px; padding: 4px 10px; border-radius: 12px; font-weight: 700; color: var(--accent-deep); transition: background 0.15s; }
-.bk-index:hover { background: rgba(232, 132, 107, 0.14); }
+.bk-index { margin-left: -9px; padding: 4px 13px; border-radius: 13px; font-weight: 700; letter-spacing: 0.08em; color: #fff; background: var(--accent); transition: background 0.15s; }
+.bk-index:hover { background: var(--accent-deep); }
 .bk-index[hidden] { display: none; }
 
 /* 竖着拿的手机：一次一页。翻页是这一页朝左掀走，或者上一页从左边盖回来 */
@@ -485,8 +496,13 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 #album[data-mode="flat"] .al-cell { gap: 4px; }
 #album[data-mode="flat"] .al-cell .avatar { width: 52px; height: 52px; }
 #album[data-mode="flat"] .al-cell span { font-size: 11.5px; }
-#album[data-mode="flat"] .al-guide { gap: 7px; padding-top: 8px; }
-#album[data-mode="flat"] .al-guide ul { gap: 6px; }
+#album[data-mode="flat"] .al-guide { gap: 6px; padding-top: 6px; }
+#album[data-mode="flat"] .al-guide ul { gap: 4px; }
+#album[data-mode="flat"] .al-guide li .avatar { width: 32px; height: 32px; }
+#album[data-mode="flat"] .al-guide li > div:nth-child(2) { line-height: 1.3; }
+#album[data-mode="flat"] .al-guide li em { font-size: 15px; }
+#album[data-mode="flat"] .al-end { padding-top: 4px; line-height: 1.4; }
+#album[data-mode="flat"] .bk-back { height: 22px; margin: -3px 0 -2px -7px; }
 #album[data-mode="flat"] .pf-hero { gap: 9px; }
 #album[data-mode="flat"] .pf-photo .avatar { width: 92px; height: 92px; }
 #album[data-mode="flat"] .pf-photo i { height: 20px; line-height: 20px; }
