@@ -578,8 +578,8 @@ export class Game {
   }
 
   // 图鉴里刚点亮了一个人（新居民住下，或旅客头一回玩得尽兴）：提醒一下；集齐了说一声
-  albumAdded() {
-    this.ui.flagAlbum();
+  albumAdded(id) {
+    this.ui.flagAlbum(id);
     if (this.albumData().every((p) => p.state === 'res' || p.state === 'vis')) this.ui.toast(t('toast.albumFull'), 7);
   }
 
@@ -676,7 +676,7 @@ export class Game {
     const res = this.residents[i];
     this.audio.arrive();
     this.ui.toast(t('toast.arrive', res.def.name), 2.4);
-    if (!this.visitors.visited.has(id)) this.albumAdded();
+    if (!this.visitors.visited.has(id)) this.albumAdded(id);
     // 刚上岛先说自己想要什么；如果正好有现成的地方能住，就说住进去的感受
     res.say(this.results[i].tier >= 1 ? this.results[i].text : res.def.ask, 8);
   }

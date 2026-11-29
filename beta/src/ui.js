@@ -105,6 +105,7 @@ export class UI {
     });
     this.wishBox.appendChild(this.arrival);
     this.albumFresh = false;
+    this.albumNew = new Set(); // 图鉴里刚点亮、玩家还没翻到过的人
     this.tagBox = $('#tags');
     this.tagEls = new Map();
     this.hint = $('#hint');
@@ -965,7 +966,7 @@ export class UI {
   buildAlbum(settingsPanel) {
     const box = $('#album');
     this.albumSettings = settingsPanel;
-    this.al = { view: { kind: 'index', at: 0 }, mode: 'wide', busy: false, timer: 0, settle: null, swiped: 0 };
+    this.al = { view: { kind: 'index', at: 0 }, mode: 'wide', busy: false, timer: 0, settle: null, swiped: 0, seen: new Set() };
     $('#al-close').innerHTML = ICON.close;
     $('#al-prev').innerHTML = ICON.left;
     $('#al-next').innerHTML = ICON.right;
@@ -1024,12 +1025,14 @@ export class UI {
     });
   }
 
-  // 图鉴里新点亮了一个人：居民数那一颗描上金边，等玩家打开看
-  flagAlbum() {
+  // 图鉴里新点亮了一个人：居民数那一颗描上金边，等玩家打开看；目录里那一格角上标“新”
+  flagAlbum(id) {
     this.albumFresh = true;
+    this.albumNew.add(id);
     this.arrival.classList.add('fresh');
   }
 
+  // 打开：有新点亮的人就直接翻到目录里有他的那一页，没有就从头看
   openAlbum() {
     this.albumFresh = false;
     this.arrival.classList.remove('fresh');
@@ -1037,14 +1040,24 @@ export class UI {
     $('#feedback').hidden = true;
     $('#credits').hidden = true;
     $('#backup').hidden = true;
-    this.al.view = { kind: 'index', at: 0 };
+    const lay = AL_LAYOUT[this.albumMode()];
+    const first = this.h.albumData().findIndex((p) => this.albumIsNew(p));
+    const page = Math.floor(Math.max(0, first) / (lay.cols * lay.rows));
+    this.al.view = { kind: 'index', at: lay.two ? Math.floor(page / 2) : page };
     $('#album').hidden = false;
     this.renderAlbum();
   }
 
+  // 合上：这一回翻到过的人，“新”就算看过了，下回打开不再标
   closeAlbum() {
     this.albumSettle();
     $('#album').hidden = true;
+    for (const id of this.al.seen) this.albumNew.delete(id);
+    this.al.seen.clear();
+  }
+
+  albumIsNew(p) {
+    return this.albumNew.has(p.id) && (p.state === 'res' || p.state === 'vis');
   }
 
   // 现在该用哪种版式：flat 横着拿的手机（屏幕矮），tall 竖着拿的手机（屏幕窄），wide 其余
@@ -1104,12 +1117,24 @@ export class UI {
       const side = !lay.two ? 'c' : left ? 'l' : 'r';
       pages.push(`<div class="bk-head"><span>${left ? t('al.title') : ''}</span>${right ? count : ''}</div>${inner}<div class="bk-foot ${side}">${n + 1}</div>`);
     };
+    // 每一格：头像、名字；电脑上名字下面再写一行称号（手机上一页格子多，放不下）。
+    // 头像上的小记号：住在岛上的标现在的评价（三颗点，和居民卡片上的一样），没见过又要等小岛升级的标几级，
+    // 刚收进来还没翻到过的，角上标“新”
+    const wide = this.al.mode === 'wide';
     for (let i = 0; i < list.length; i += per) {
       const cells = list.slice(i, i + per).map((p) => {
         const known = p.state !== 'off';
+        const mark =
+          p.state === 'res'
+            ? `<i class="al-pips">${[0, 1, 2].map((k) => `<b${k < p.tier ? ' class="on"' : ''}></b>`).join('')}</i>`
+            : p.state === 'off' && p.locked
+              ? `<i class="al-lv">${ICON.lock}${t('al.lv', p.lv + 1)}</i>`
+              : '';
+        const fresh = this.albumIsNew(p) ? `<i class="al-new">${t('al.new')}</i>` : '';
         return (
           `<button class="al-cell ${p.state}" data-id="${p.id}">` +
-          `<div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div><span>${known ? p.name : t('al.unknown')}</span></button>`
+          `<div class="al-face"><div class="avatar" style="--c:${p.look.body}">${avatar(p.id, p.look, known ? 3 : 1)}</div>${mark}${fresh}</div>` +
+          `<span>${known ? p.name : t('al.unknown')}</span>${wide && known ? `<small>${p.title}</small>` : ''}</button>`
         );
       });
       frame(`<div class="al-grid" style="--cols:${lay.cols};--rows:${lay.rows}">${cells.join('')}</div>`);
@@ -1193,6 +1218,12 @@ export class UI {
     const pg = this.albumPages(view, list, lay);
     a.view = pg.view;
     if (pg.count) a.count = pg.count;
+    // 这一回翻到过谁记下来，合上书的时候用
+    if (pg.view.kind === 'person') a.seen.add(pg.view.id);
+    else {
+      const n = lay.cols * lay.rows * (lay.two ? 2 : 1);
+      for (const p of list.slice(pg.view.at * n, pg.view.at * n + n)) a.seen.add(p.id);
+    }
     const person = pg.view.kind === 'person';
     $('#al-index').hidden = !person;
     $('#al-pos').textContent = pg.pos;

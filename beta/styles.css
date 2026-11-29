@@ -408,6 +408,19 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .al-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 0; padding: 2px; border-radius: 14px; color: var(--ink); transition: background 0.15s, transform 0.2s var(--spring); }
 .al-cell:hover { background: rgba(var(--tint-rgb), 0.08); transform: translateY(-2px); }
 .al-cell .avatar { width: 68px; height: 68px; }
+.al-cell small { max-width: 100%; margin-top: -5px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 11px; line-height: 1.25; text-align: center; color: var(--ink-soft); }
+/* 头像上的小记号：底下正中是评价的三颗点或者“几级”，右上角是“新” */
+.al-face { position: relative; flex: none; margin-bottom: 3px; }
+.al-face > i { position: absolute; display: flex; align-items: center; font-style: normal; white-space: nowrap; border-radius: 9px; }
+.al-pips, .al-lv { left: 50%; bottom: -6px; transform: translateX(-50%); background: rgb(var(--paper-rgb)); box-shadow: 0 1px 3px rgba(60, 40, 30, 0.26); }
+.al-pips { gap: 3px; padding: 3px 6px; }
+.al-pips b { width: 6px; height: 6px; border-radius: 50%; background: rgba(var(--tint-rgb), 0.2); }
+.al-pips b.on { background: var(--gold); }
+.al-lv { gap: 2px; padding: 1px 7px 1px 5px; font-size: 10.5px; font-weight: 700; line-height: 1.4; color: var(--ink-soft); }
+.al-lv svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.al-new { right: -9px; top: -4px; padding: 0 6px; font-size: 10.5px; font-weight: 800; line-height: 1.55; letter-spacing: 0.04em; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px rgb(var(--paper-rgb)); }
+/* 电脑上窗口太矮的时候，一格放不下称号 */
+@media (max-height: 620px) { .al-cell small { display: none; } }
 .al-cell span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.2; }
 .al-cell.vis .avatar, .al-guide .vis .avatar { box-shadow: 0 0 0 2.5px #4a9790; }
 .al-cell.now .avatar, .al-guide .now .avatar { opacity: 0.5; filter: saturate(0.35); }
