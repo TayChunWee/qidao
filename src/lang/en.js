@@ -255,7 +255,7 @@ const dict = {
   'fb.kind.other': 'Other',
   'fb.text': 'What went wrong, or what would you like to see? A few words are enough.',
   'fb.contact': 'Email (optional, only if you want a reply)',
-  'fb.note': 'Your browser type, window size and island progress are sent along to help track down problems.',
+  'fb.note': 'Your browser type, window size, island progress and play time are sent along to help track down problems.',
   'fb.cancel': 'Cancel',
   'fb.send': 'Send',
   'fb.sending': 'Sending…',

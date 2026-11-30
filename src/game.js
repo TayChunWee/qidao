@@ -29,6 +29,34 @@ const WET_CHANCE = [22, 12, 20, 34];
 // 测试地址和本机上多出几样测试用的开关（换季节、换天气）
 const TEST_BUILD = typeof location !== 'undefined' && (location.pathname.includes('/beta/') || ['localhost', '127.0.0.1'].includes(location.hostname));
 
+// 旅程记录：这座岛玩了多久、到每一级用了多久、打开过几次。只存在存档里，只在玩家自己发反馈时跟着寄出，
+// 游戏里哪儿都不显示。用来弄清玩家一般玩到哪儿、卡在哪一级。
+// since 从哪天起记，from 开始记的时候小岛几级（新岛是 0；老存档、导入的存档从半路记起），
+// play 这座岛玩了几秒，total 连同重来之前的一共几秒，lv 到每一级时 play 是多少，
+// runs 打开过几次，days 分布在几天，last 最近一次是哪天，resets 重来过几次
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+function cleanLog(raw, level) {
+  const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.min(v, 1e9) : 0);
+  const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+  if (!raw || typeof raw !== 'object' || !day(raw.since)) return { since: today(), from: level, play: 0, total: 0, lv: {}, runs: 0, days: 0, last: '', resets: 0 };
+  const lv = {};
+  if (raw.lv && typeof raw.lv === 'object') for (let i = 1; i <= MAX_LV; i++) if (Number.isFinite(raw.lv[i]) && raw.lv[i] >= 0) lv[i] = Math.min(raw.lv[i], 1e9);
+  return {
+    since: raw.since,
+    from: Number.isInteger(raw.from) && raw.from >= 0 && raw.from <= MAX_LV ? raw.from : level,
+    play: num(raw.play),
+    total: num(raw.total),
+    lv,
+    runs: num(raw.runs),
+    days: num(raw.days),
+    last: day(raw.last),
+    resets: num(raw.resets),
+  };
+}
+
 // 玩家贴进来的存档可能是别人给的，也可能被改过：不照单全收，只把认识的内容一样样重新抄一遍，
 // 有一处看不懂就整份不要。返回的是可以直接存进浏览器的存档
 const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
@@ -300,6 +328,7 @@ export class Game {
     }
 
     this.visitors.restore(save && save.guests);
+    this.log = cleanLog(save && save.log, this.level);
     this.results = this.evaluate();
     this.visitors.evaluate('init');
     this.adoptResults();
@@ -327,6 +356,11 @@ export class Game {
   start() {
     if (this.started) return;
     this.started = true;
+    this.log.runs++;
+    if (this.log.last !== today()) {
+      this.log.last = today();
+      this.log.days++;
+    }
     this.pacer.active = true;
     this.audio.init();
     this.audio.setIntensity(this.world.count());
@@ -388,6 +422,7 @@ export class Game {
       roster: this.roster.map((r) => ({ id: r.spec.id, bonus: r.bonus, happy: r.happy })),
       done: this.done,
       guests: this.visitors.snapshot(),
+      log: this.log,
     };
   }
 
@@ -475,11 +510,26 @@ export class Game {
   feedbackInfo() {
     return [
       `版本 ${VERSION}，语言 ${getLang()}`,
-      `小岛 ${this.level + 1} 级，繁荣度 ${this.prosperity}，建造规模 ${this.world.count()}`,
+      `小岛 ${this.level + 1} 级，繁荣度 ${this.prosperity}，建造规模 ${this.world.count()}，居民 ${this.roster.length} 人`,
+      ...this.logInfo(),
       `第 ${this.day + 1} 天，画质 ${this.settings.quality}，帧率上限 ${this.settings.fps}，音乐 ${this.settings.track}，界面 ${this.settings.theme}，${this.ui.dock ? `单手版式 ${this.settings.hand}` : '非单手版式'}`,
       `窗口 ${window.innerWidth}×${window.innerHeight}（像素比 ${window.devicePixelRatio}）`,
       navigator.userAgent,
     ].join('\n');
+  }
+
+  // 旅程记录写成两行，跟在反馈后面
+  logInfo() {
+    const g = this.log;
+    const min = (s) => Math.round(s / 60);
+    const steps = Object.keys(g.lv)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((i) => `${i + 1}级 ${min(g.lv[i])}`);
+    return [
+      `旅程：从 ${g.since} 起记录（当时 ${g.from + 1} 级），这座岛玩了 ${min(g.play)} 分钟，累计 ${min(g.total)} 分钟；打开过 ${g.runs} 次，分布在 ${g.days} 天，最近 ${g.last || '—'}；重来过 ${g.resets} 次`,
+      `到各级时玩了几分钟：${steps.length ? steps.join('，') : '还没有记录'}`,
+    ];
   }
 
   saveSettings() {
@@ -526,6 +576,8 @@ export class Game {
     this.done = false;
     this.day = 0;
     this.turnDay = -1;
+    // 重来：这座岛的用时从头记，累计的时间和次数留着
+    this.log = { ...this.log, from: 0, play: 0, lv: {}, resets: this.log.resets + 1 };
     this.unlocked = unlockedAt(0);
     this.arriveTimer = ARRIVE_DELAY;
     this.arriveList = null;
@@ -739,6 +791,7 @@ export class Game {
     for (let lv = this.level + 1; lv <= target; lv++) {
       fresh.push(...expandUnlock(LEVELS[lv].unlock));
       lines.push(...rewardsOf(lv));
+      this.log.lv[lv] = Math.round(this.log.play);
     }
     this.level = target;
     this.unlocked = unlockedAt(target);
@@ -1711,6 +1764,10 @@ export class Game {
 
   update(dt) {
     if (this.started) {
+      // 切到别的页面再回来时，中间那一大段不算玩的时间
+      const played = Math.min(dt, 1);
+      this.log.play += played;
+      this.log.total += played;
       this.t += dt / DAY_LENGTH;
       if (this.t >= 1) {
         // 过了一天。正好赶上换季的话，记下来，颜色慢慢变过去
