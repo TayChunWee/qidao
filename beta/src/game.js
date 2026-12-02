@@ -125,6 +125,9 @@ function cleanSave(raw) {
 }
 const TAP_SLOP = 10; // 触屏上手指挪动不超过这么多像素，还算"点了一下"
 const SETTINGS_KEY = 'qidao-settings-v1';
+// 备份提醒：到第几级开始提醒（从 0 数，3 就是 4 级），之后每隔几级再提醒
+const BACKUP_FROM = 3;
+const BACKUP_EVERY = 3;
 const MOD = Object.fromEntries(MODULES.map((m) => [m.id, m]));
 const ARRIVE_DELAY = 8; // 所有人都住下之后，过多少秒来下一位
 const TAG_GAP = 32; // 楼上楼下两个住户标签之间至少隔多远（像素）
@@ -197,7 +200,7 @@ export class Game {
     this.done = false;
 
     // track：背景音乐的放法（'shuffle' 随机轮播、某一首的 id、'synth' 合成音乐）；lang：没选过语言时是 null，跟着浏览器走
-    this.settings = { music: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false };
+    this.settings = { music: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1 };
     try {
       Object.assign(this.settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
     } catch (e) {
@@ -284,6 +287,10 @@ export class Game {
       aimCancel: () => this.cancelAim(),
       sendFeedback: (data) => sendFeedback({ ...data, info: this.feedbackInfo() }),
       exportSave: () => encodeSave(this.snapshot()),
+      backedUp: () => {
+        this.settings.bkLevel = this.level;
+        this.saveSettings();
+      },
       checkImport: (text) => this.checkImport(text),
       applyImport: (text) => this.applyImport(text),
       focusResident: (id) => this.focusResident(id),
@@ -370,6 +377,8 @@ export class Game {
     const needy = this.results.find((r) => r.tier < 2);
     if (needy) this.ui.openWish(needy.id);
     this.refreshAim();
+    // 老存档已经玩到后面、从没备份过的：开始一小会儿以后提醒一次
+    this.nudgeBackup(25000);
     // 第一次玩看完整的说明；玩过旧版本的只补看"让小岛长大"那一步
     if (!this.settings.tutorialDone || !this.settings.growthTipDone) {
       const from = this.settings.tutorialDone ? -1 : 0;
@@ -496,6 +505,9 @@ export class Game {
     // 带着存档来的是玩过的人，不用再看一遍新手说明
     this.settings.tutorialDone = true;
     this.settings.growthTipDone = true;
+    // 手里有这份存档的文字，等于刚备份过
+    this.settings.bkLevel = save.level;
+    this.settings.bkAsk = -1;
     this.saveSettings();
     location.reload();
     return true;
@@ -530,6 +542,21 @@ export class Game {
       `旅程：从 ${g.since} 起记录（当时 ${g.from + 1} 级），这座岛玩了 ${min(g.play)} 分钟，累计 ${min(g.total)} 分钟；打开过 ${g.runs} 次，分布在 ${g.days} 天，最近 ${g.last || '—'}；重来过 ${g.resets} 次`,
       `到各级时玩了几分钟：${steps.length ? steps.join('，') : '还没有记录'}`,
     ];
+  }
+
+  // 存档只在这个浏览器里，清缓存、换设备就没了：小岛到 4 级时提醒一次去导出备份，之后每升三级再提醒一次；
+  // 备份过（或者刚导入过）就从那一级重新数。bkLevel 上次备份时几级，bkAsk 上次提醒时几级，都从 0 数，-1 是还没有过
+  nudgeBackup(delay) {
+    const last = Math.max(this.settings.bkLevel, this.settings.bkAsk);
+    if (this.bkPending || this.level < BACKUP_FROM || (last >= 0 && this.level - last < BACKUP_EVERY)) return;
+    this.bkPending = true;
+    setTimeout(() => {
+      this.bkPending = false;
+      if (!this.started) return;
+      this.settings.bkAsk = this.level;
+      this.saveSettings();
+      this.ui.toast(t('toast.backup'), 14, { label: t('toast.backup.go'), run: () => this.ui.openBackup() });
+    }, delay);
   }
 
   saveSettings() {
@@ -576,6 +603,10 @@ export class Game {
     this.done = false;
     this.day = 0;
     this.turnDay = -1;
+    // 新的小岛，备份提醒从头数
+    this.settings.bkLevel = -1;
+    this.settings.bkAsk = -1;
+    this.saveSettings();
     // 重来：这座岛的用时从头记，累计的时间和次数留着
     this.log = { ...this.log, from: 0, play: 0, lv: {}, resets: this.log.resets + 1 };
     this.unlocked = unlockedAt(0);
@@ -819,6 +850,8 @@ export class Game {
 
     const final = !!LEVELS[target].final;
     if (final) this.done = true;
+    // 等升级的那块牌子收起来再说
+    this.nudgeBackup(final ? 9500 : 7000);
     setTimeout(() => {
       this.audio.levelUp();
       this.ui.levelUp(target, p, lines, final);

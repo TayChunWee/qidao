@@ -542,6 +542,8 @@ export class UI {
     box.innerHTML = '';
     box.appendChild(w.el.querySelector('.wish-body').cloneNode(true));
     box.hidden = false;
+    // 头像那一排里标签是藏着的，量不到宽度：在这里展开以后再量
+    if (has('up') || has('down')) box.querySelector('.wish-top').style.setProperty('--pill', `${box.querySelector('.wish-preview').offsetWidth}px`);
   }
 
   // 手机浏览器会把手势当成"缩放网页""下拉刷新""拖动整页"，这里拦掉；能滚动的几块照常滚
@@ -1321,14 +1323,20 @@ export class UI {
       w.el.classList.toggle('up', delta > 0 || bonus > 0);
       w.el.classList.toggle('down', delta < 0 || bonus < 0);
       const tag = w.el.querySelector('.wish-preview');
+      let text = '';
       if (delta) {
-        tag.textContent = t(delta > 0 ? 'preview.up' : 'preview.down', t(w.guest ? 'g.tier' : 'tier', p.tier));
+        text = t(delta > 0 ? 'preview.up' : 'preview.down', t(w.guest ? 'g.tier' : 'tier', p.tier));
         this.setMood(w, delta < 0 ? 4 : p.tier + (w.guest ? 1 : 0));
       } else if (bonus) {
-        tag.textContent = t(bonus > 0 ? 'preview.bonusUp' : 'preview.bonusDown');
+        text = t(bonus > 0 ? 'preview.bonusUp' : 'preview.bonusDown');
         this.setMood(w, bonus < 0 ? 4 : 3);
       } else {
         this.setMood(w, w.tier + (w.guest ? 1 : 0));
+      }
+      // 标签多宽，名字就让出多宽（styles.css 里用 --pill）。只在字变了的时候量一次
+      if (text && tag.textContent !== text) {
+        tag.textContent = text;
+        w.el.querySelector('.wish-top').style.setProperty('--pill', `${tag.offsetWidth}px`);
       }
     }
     if (this.openWishId) this.renderWishDetail();
@@ -1422,10 +1430,16 @@ export class UI {
       this.hint.classList.remove('show');
       return;
     }
-    if (this.hint.textContent !== text) this.hint.textContent = text;
+    // 宽度只在字变了的时候量一次；靠右、靠下时往回收，不让它伸出画面
+    if (this.hint.textContent !== text) {
+      this.hint.textContent = text;
+      this.hintW = this.hint.offsetWidth;
+    }
     this.hint.classList.toggle('bad', !!bad);
     this.hint.classList.add('show');
-    this.hint.style.transform = `translate(${x + 18}px, ${y + 20}px)`;
+    const px = Math.max(8, Math.min(x + 18, window.innerWidth - this.hintW - 8));
+    const py = Math.min(y + 20, window.innerHeight - 34);
+    this.hint.style.transform = `translate(${px}px, ${py}px)`;
   }
 
   // ---------- 反馈与建议 ----------
@@ -1554,15 +1568,19 @@ export class UI {
       }
       if (!ok) selectAll();
       say(t(ok ? 'bk.copied' : 'bk.copyFail'), !ok);
+      // 自动复制不成的也算：文字已经替玩家选中了，接下来是手动复制
+      this.h.backedUp();
     };
-    $('#btn-backup').addEventListener('click', () => {
+    this.openBackup = () => {
       this.h.clickSound();
       settingsPanel.hidden = true;
       $('#feedback').hidden = true;
       $('#credits').hidden = true;
+      this.closeAlbum();
       setMode('out');
       box.hidden = false;
-    });
+    };
+    $('#btn-backup').addEventListener('click', this.openBackup);
     modes.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.dataset.mode === mode) return;
@@ -1628,11 +1646,40 @@ export class UI {
     $('#cr-ver').textContent = t('cr.version', VERSION);
   }
 
-  toast(text, seconds = 1.8) {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.add('show');
+  // action：提示条上带一颗按钮（{ label, run }），这时提示条才点得到。
+  // 带按钮的那条要是露了没几秒就被别的提示顶掉（比如正好有居民的评价变了），等顶它的那条收起来以后再露一次，只补这一次
+  toast(text, seconds = 1.8, action = null) {
+    const el = this.toastEl;
+    const k = this.toastKeep;
+    if (action) {
+      if (!k || k.text !== text) this.toastKeep = { text, seconds, action, at: performance.now(), back: false, came: false };
+    } else if (k && !k.came && el.classList.contains('show') && el.classList.contains('act') && performance.now() - k.at < 6000) {
+      k.back = true;
+    }
+    el.textContent = text;
+    el.classList.toggle('act', !!action);
+    if (action) {
+      const b = document.createElement('button');
+      b.textContent = action.label;
+      b.addEventListener('click', () => {
+        this.toastKeep = null;
+        el.classList.remove('show', 'act');
+        action.run();
+      });
+      el.appendChild(b);
+    }
+    el.classList.add('show');
     clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => this.toastEl.classList.remove('show'), seconds * 1000);
+    this.toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      const keep = this.toastKeep;
+      if (!keep || !keep.back) return;
+      this.toastTimer = setTimeout(() => {
+        keep.back = false;
+        keep.came = true;
+        this.toast(keep.text, keep.seconds, keep.action);
+      }, 400);
+    }, seconds * 1000);
   }
 
   hideStart() {

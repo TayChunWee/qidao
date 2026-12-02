@@ -176,6 +176,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .wish.up .pips, .wish.down .pips, .wish.up .tier, .wish.down .tier { visibility: hidden; }
 .wish.up .wish-preview { opacity: 1; transform: none; background: rgba(121, 181, 106, 0.2); color: var(--good); }
 .wish.down .wish-preview { opacity: 1; transform: none; background: rgba(217, 112, 90, 0.18); color: var(--warn); }
+/* 预览标签出来时名字给它让地方，实在放不下就收成省略号。--pill 是标签的宽度，ui.js 量好写在名字这一行上 */
+.wish.up .wish-top b, .wish.down .wish-top b, #wish-detail.up .wish-top b, #wish-detail.down .wish-top b { max-width: calc(100% - var(--pill, 0px) - 6px); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* 手机上点头像展开的愿望；电脑上卡片本身就是展开的，用不到 */
 #wish-detail { display: none; }
@@ -678,6 +680,11 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   opacity: 0; transition: opacity 0.2s, transform 0.3s var(--spring);
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* 带按钮的提示条：字多，限一限宽度；只有显示着的时候才点得到 */
+#toast.act { display: flex; align-items: center; gap: 12px; max-width: min(480px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; line-height: 1.5; text-align: left; }
+#toast.act.show { pointer-events: auto; }
+#toast button { flex: none; padding: 6px 14px; border-radius: 13px; background: #fff8ec; color: #5a463c; font-size: 12px; font-weight: 700; white-space: nowrap; }
+#toast button:hover { background: #fff; }
 
 .bubble {
   position: absolute; left: 0; top: 0; max-width: 220px; padding: 8px 13px; border-radius: 16px 16px 16px 4px;
@@ -796,6 +803,8 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   #wishes { top: 126px; z-index: 2; width: calc(var(--wish-open) + 44px); max-height: calc(100% - 230px - var(--tool)); padding-top: 4px; }
   .wish, .wish.compact { width: var(--wish-w); padding: 7px 12px 7px 10px; gap: 10px; align-items: flex-start; }
   .wish:hover { width: var(--wish-open); }
+  /* 摆放预览出来时卡片也展开：收窄的卡片放不下名字加预览标签 */
+  .wish.up, .wish.down { width: var(--wish-open); }
   .wish .avatar { width: 30px; height: 30px; }
   .wish-top { min-height: 30px; }
   .wish-top b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

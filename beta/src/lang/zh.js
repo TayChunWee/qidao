@@ -369,6 +369,8 @@ const dict = {
   'toast.guestsGone': (names) => `码头靠不了船，${names}搭别的船走了`,
   'toast.guestHappy': (name) => `${name}玩得很尽兴！`,
   'toast.guestNew': (name) => `${name}玩得很尽兴！已经记进图鉴`,
+  'toast.backup': '小岛只存在这个浏览器里，清缓存或换设备就没了。导出一份备份更保险。',
+  'toast.backup.go': '去备份',
   'toast.albumFull': '图鉴集齐了：所有人都来过这座岛了！',
   'al.title': '图鉴',
   'al.open': '点一下打开图鉴',
