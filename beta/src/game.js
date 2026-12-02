@@ -287,6 +287,7 @@ export class Game {
       aimCancel: () => this.cancelAim(),
       sendFeedback: (data) => sendFeedback({ ...data, info: this.feedbackInfo() }),
       exportSave: () => encodeSave(this.snapshot()),
+      islandInfo: () => ({ level: this.level + 1, people: this.roster.length }),
       backedUp: () => {
         this.settings.bkLevel = this.level;
         this.saveSettings();

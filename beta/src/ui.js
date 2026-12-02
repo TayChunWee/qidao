@@ -134,12 +134,12 @@ export class UI {
     for (const b of $('#fb-kind').children) b.textContent = t(`fb.kind.${b.dataset.kind}`);
     this.setFeedbackMsg();
     this.renderCredits();
+    this.renderFaq();
     if (!$('#album').hidden) this.renderAlbum();
     for (const [id, el] of this.tabEls) el.querySelector('span').textContent = t(`tab.${id}`);
     this.tabTip.innerHTML = t('tab.tip');
     for (const [id, name] of this.toolNames) this.toolEls.get(id).querySelector('.name').textContent = name();
     this.resetBtn.textContent = t('set.reset');
-    this.resetBtn.classList.remove('confirm');
 
     const track = $('#track');
     const chosen = track.value || 'shuffle';
@@ -552,7 +552,7 @@ export class UI {
     document.addEventListener(
       'touchmove',
       (e) => {
-        if (!e.target.closest || !e.target.closest('#wishes, #tool-list, #settings, #feedback, #credits, #backup, #album')) e.preventDefault();
+        if (!e.target.closest || !e.target.closest('#wishes, #tool-list, #settings, #feedback, #credits, #backup, #faq, #reset-ask, #album')) e.preventDefault();
       },
       { passive: false },
     );
@@ -614,6 +614,8 @@ export class UI {
       $('#feedback').hidden = true;
       $('#credits').hidden = true;
       $('#backup').hidden = true;
+      $('#faq').hidden = true;
+      this.closeResetAsk();
       this.closeAlbum();
       this.setFeedbackMsg('');
     });
@@ -665,31 +667,15 @@ export class UI {
     this.fpsCap = 144;
     this.hz = 0;
     this.fpsNote = '';
-    const reset = (this.resetBtn = $('#btn-reset'));
-    let armed = 0;
-    reset.addEventListener('click', () => {
-      if (Date.now() < armed) {
-        reset.textContent = t('set.reset');
-        reset.classList.remove('confirm');
-        armed = 0;
-        panel.hidden = true;
-        this.h.reset();
-      } else {
-        armed = Date.now() + 3000;
-        reset.textContent = t('set.resetConfirm');
-        reset.classList.add('confirm');
-        setTimeout(() => {
-          if (Date.now() >= armed) {
-            reset.textContent = t('set.reset');
-            reset.classList.remove('confirm');
-          }
-        }, 3100);
-      }
-    });
+    this.resetBtn = $('#btn-reset');
     this.buildFeedback(panel);
     this.buildCredits(panel);
     this.buildAlbum(panel);
     this.buildBackup(panel);
+    this.buildFaq(panel);
+    this.buildResetAsk(panel);
+    // 手机横着拿时盖在最上面的那张“请竖过来”：点了“还是横着玩”，这一回就不再出现
+    $('#rot-keep').addEventListener('click', () => document.body.classList.add('keep-land'));
     this.clockIcon = $('#clock-icon');
     this.clockText = $('#clock-text');
     this.dial = $('#dial');
@@ -1061,6 +1047,7 @@ export class UI {
     $('#feedback').hidden = true;
     $('#credits').hidden = true;
     $('#backup').hidden = true;
+    $('#faq').hidden = true;
     const lay = AL_LAYOUT[this.albumMode()];
     const first = this.h.albumData().findIndex((p) => this.albumIsNew(p));
     const page = Math.floor(Math.max(0, first) / (lay.cols * lay.rows));
@@ -1479,6 +1466,7 @@ export class UI {
       this.h.clickSound();
       settingsPanel.hidden = true;
       $('#credits').hidden = true;
+      $('#faq').hidden = true;
       box.hidden = false;
       if (kind) text.focus();
     });
@@ -1531,9 +1519,17 @@ export class UI {
     const msg = $('#bk-msg');
     let mode = 'out';
     let ready = null; // 已经检查通过、等玩家再按一次确认的那段文字
+    let doneTimer = 0;
     const say = (s, bad = false) => {
       msg.textContent = s;
       msg.classList.toggle('bad', bad);
+      msg.classList.remove('good');
+    };
+    // 复制成功的样子收回去
+    const undone = () => {
+      clearTimeout(doneTimer);
+      go.classList.remove('done');
+      box.classList.remove('copied');
     };
     const setMode = (m) => {
       mode = m;
@@ -1544,6 +1540,7 @@ export class UI {
       text.placeholder = m === 'in' ? t('bk.paste') : '';
       text.scrollTop = 0;
       $('#bk-note').textContent = t(m === 'out' ? 'bk.outNote' : 'bk.inNote');
+      undone();
       go.textContent = t(m === 'out' ? 'bk.copy' : 'bk.load');
       say('');
     };
@@ -1567,7 +1564,20 @@ export class UI {
         }
       }
       if (!ok) selectAll();
-      say(t(ok ? 'bk.copied' : 'bk.copyFail'), !ok);
+      say(t(ok ? 'bk.copiedNote' : 'bk.copyFail'), !ok);
+      // 复制成了要看得出来：按钮变绿打勾跳一下，文字框描一圈绿边，提示变绿；过几秒按钮变回“复制”
+      undone();
+      if (ok) {
+        msg.classList.add('good');
+        box.classList.add('copied');
+        go.innerHTML = `${ICON.check}<span>${t('bk.copied')}</span>`;
+        void go.offsetWidth;
+        go.classList.add('done');
+        doneTimer = setTimeout(() => {
+          undone();
+          if (mode === 'out') go.textContent = t('bk.copy');
+        }, 3000);
+      }
       // 自动复制不成的也算：文字已经替玩家选中了，接下来是手动复制
       this.h.backedUp();
     };
@@ -1576,6 +1586,7 @@ export class UI {
       settingsPanel.hidden = true;
       $('#feedback').hidden = true;
       $('#credits').hidden = true;
+      $('#faq').hidden = true;
       this.closeAlbum();
       setMode('out');
       box.hidden = false;
@@ -1619,6 +1630,84 @@ export class UI {
     });
   }
 
+  // ---------- 常见问题 ----------
+
+  buildFaq(settingsPanel) {
+    const box = $('#faq');
+    const close = () => (box.hidden = true);
+    $('#btn-faq').addEventListener('click', () => {
+      this.h.clickSound();
+      settingsPanel.hidden = true;
+      $('#feedback').hidden = true;
+      $('#credits').hidden = true;
+      $('#backup').hidden = true;
+      box.hidden = false;
+      $('#faq-body').scrollTop = 0;
+      $('#faq-close').focus();
+    });
+    $('#faq-close').addEventListener('click', close);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close();
+    });
+  }
+
+  // 问答写在文字表的 faq 里：[[问, 答], …]，答里用换行分段。点问题展开回答，第一条先展开着
+  renderFaq() {
+    $('#faq-body').innerHTML = t('faq')
+      .map(([q, a], i) => `<details${i ? '' : ' open'}><summary>${q}</summary>${a.split('\n').map((p) => `<p>${p}</p>`).join('')}</details>`)
+      .join('');
+  }
+
+  // ---------- 重新开始 ----------
+
+  // 先弹一张确认：写明会清掉什么，劝玩家先导出一份存档（给一颗直接去备份的按钮）；
+  // “清空重来”那颗要等三秒才点得动，免得手快连点两下小岛就没了
+  buildResetAsk(settingsPanel) {
+    const box = $('#reset-ask');
+    const go = $('#rs-go');
+    let timer = 0;
+    const close = () => {
+      clearInterval(timer);
+      box.hidden = true;
+    };
+    this.closeResetAsk = close;
+    this.resetBtn.addEventListener('click', () => {
+      this.h.clickSound();
+      settingsPanel.hidden = true;
+      const info = this.h.islandInfo();
+      $('#rs-what').textContent = t('rs.what', info.level, info.people);
+      let left = 3;
+      go.disabled = true;
+      go.textContent = t('rs.wait', left);
+      clearInterval(timer);
+      timer = setInterval(() => {
+        left--;
+        if (left > 0) {
+          go.textContent = t('rs.wait', left);
+          return;
+        }
+        clearInterval(timer);
+        go.disabled = false;
+        go.textContent = t('rs.go');
+      }, 1000);
+      box.hidden = false;
+      $('#rs-cancel').focus();
+    });
+    $('#rs-cancel').addEventListener('click', close);
+    $('#rs-backup').addEventListener('click', () => {
+      close();
+      this.openBackup();
+    });
+    go.addEventListener('click', () => {
+      if (go.disabled) return;
+      close();
+      this.h.reset();
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close();
+    });
+  }
+
   // ---------- 制作与鸣谢 ----------
 
   buildCredits(settingsPanel) {
@@ -1628,6 +1717,7 @@ export class UI {
       this.h.clickSound();
       settingsPanel.hidden = true;
       $('#feedback').hidden = true;
+      $('#faq').hidden = true;
       box.hidden = false;
       $('#cr-close').focus();
     });
