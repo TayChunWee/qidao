@@ -674,8 +674,21 @@ export class UI {
     this.buildBackup(panel);
     this.buildFaq(panel);
     this.buildResetAsk(panel);
-    // 手机横着拿时盖在最上面的那张“请竖过来”：点了“还是横着玩”，这一回就不再出现
+    // 手机横着拿时盖在最上面的那张提示。“保持横屏”：这一回不再出现。
+    // “切换竖屏”：网页只有在全屏时才能锁方向，所以先进全屏再锁成竖的（安卓的浏览器可以，顺带地址栏也收起来了；
+    // 退出全屏后方向就不再锁着）。iPhone 和一些 App 里的浏览器锁不了：退出刚进的全屏，改说请手动竖过来
     $('#rot-keep').addEventListener('click', () => document.body.classList.add('keep-land'));
+    $('#rot-go').addEventListener('click', async () => {
+      const root = document.documentElement;
+      try {
+        if (!document.fullscreenElement) await root.requestFullscreen({ navigationUI: 'hide' });
+        await window.screen.orientation.lock('portrait');
+        $('#rot-note').hidden = true;
+      } catch (e) {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        $('#rot-note').hidden = false;
+      }
+    });
     this.clockIcon = $('#clock-icon');
     this.clockText = $('#clock-text');
     this.dial = $('#dial');

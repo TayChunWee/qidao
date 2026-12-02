@@ -800,17 +800,22 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 .langs button:hover { background: rgba(255, 255, 255, 0.5); color: var(--ink); }
 .langs button.on { background: rgba(255, 255, 255, 0.75); color: var(--ink); font-weight: 700; }
 
-/* 手机横着拿：浏览器的地址栏和底栏一占，小岛几乎看不见。盖一张提示请玩家竖过来；
-   执意横着玩的点一下就收起，这一回不再出现（条件和 ui.js 里的 LANDSCAPE 一致，再加上“是触屏”） */
+/* 手机横着拿：浏览器的地址栏和底栏一占，小岛几乎看不见。盖一张提示，两颗按钮：
+   “切换竖屏”由 ui.js 试着进全屏并把方向锁成竖的（锁不了的浏览器改说请手动竖过来）；
+   “保持横屏”收起提示，这一回不再出现（条件和 ui.js 里的 LANDSCAPE 一致，再加上“是触屏”） */
 #rotate { display: none; }
 @media (max-height: 500px) and (min-width: 560px) and (orientation: landscape) and (pointer: coarse) {
   body:not(.keep-land) #rotate { display: grid; place-items: center; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; padding: 12px; background: rgba(40, 30, 26, 0.78); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 }
 .rot-card { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 380px; padding: 16px 22px 14px; border-radius: 22px; text-align: center; color: #5a4a40; background: #fff9ee; box-shadow: 0 18px 40px rgba(30, 20, 15, 0.4); }
 .rot-card svg { width: 46px; height: 46px; fill: none; stroke: #d66f57; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.rot-card b { font-size: 16px; }
-.rot-card p { font-size: 13px; line-height: 1.6; color: #8d7b6e; }
-.rot-card button { margin-top: 4px; padding: 6px 14px; border-radius: 12px; font-size: 12.5px; color: #8d7b6e; background: rgba(90, 70, 60, 0.09); }
+.rot-card b { font-size: 15px; line-height: 1.6; }
+.rot-card p { font-size: 12.5px; line-height: 1.6; color: #b9543f; }
+.rot-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }
+.rot-btns button { padding: 8px 18px; border-radius: 14px; font-size: 13px; font-weight: 700; }
+#rot-go { color: #fff; background: #e8846b; box-shadow: 0 3px 0 #d66f57; }
+#rot-go:active { transform: translateY(2px); box-shadow: none; }
+#rot-keep { color: #8d7b6e; background: rgba(90, 70, 60, 0.1); }
 
 #fatal { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: grid; place-items: center; padding: 24px; background: #fff9ee; color: #5a4a40; text-align: center; white-space: pre-wrap; }
 #fatal[hidden] { display: none; }

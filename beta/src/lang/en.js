@@ -238,9 +238,10 @@ const dict = {
   'rs.backup': 'Back up first',
   'rs.wait': (s) => `Wipe and restart (${s})`,
   'rs.go': 'Wipe and restart',
-  'rot.title': 'Turn your phone upright',
-  'rot.text': "In landscape, the browser's address bar and toolbar take up most of the screen and leave very little room for the island.",
+  'rot.title': 'For the best experience, we recommend holding your phone upright~',
+  'rot.go': 'Switch to portrait',
   'rot.keep': 'Stay in landscape',
+  'rot.manual': 'This browser cannot switch automatically. Please turn your phone upright yourself.',
   'set.faq': 'FAQ',
   'faq.title': 'Frequently asked questions',
   faq: [
