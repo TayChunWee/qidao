@@ -78,6 +78,7 @@
     <div class="s-row"><span class="s-icon" id="ico-lang"></span><span data-i18n="set.lang"></span><select id="lang"></select></div>
     <div class="s-btns">
       <button class="text-btn plain" id="btn-backup" data-i18n="set.backup"></button>
+      <button class="text-btn plain" id="btn-faq" data-i18n="set.faq"></button>
       <button class="text-btn plain" id="btn-feedback" data-i18n="set.feedback" hidden></button>
       <button class="text-btn plain" id="btn-credits" data-i18n="set.credits"></button>
     </div>
@@ -110,6 +111,18 @@
     <h3 data-i18n="cr.title"></h3>
     <div class="cr-body" id="cr-body"></div>
     <div class="tut-foot"><span class="fb-msg" id="cr-ver"></span><button class="tut-next" id="cr-close" data-i18n="cr.close"></button></div>
+  </div>
+  <div class="panel" id="faq" hidden>
+    <h3 data-i18n="faq.title"></h3>
+    <div class="faq-body" id="faq-body"></div>
+    <div class="tut-foot"><span class="fb-msg"></span><button class="tut-next" id="faq-close" data-i18n="cr.close"></button></div>
+  </div>
+  <div class="panel" id="reset-ask" hidden>
+    <h3 data-i18n="rs.title"></h3>
+    <p id="rs-what"></p>
+    <p class="s-note" data-i18n="rs.tip"></p>
+    <button class="tut-next" id="rs-backup" data-i18n="rs.backup"></button>
+    <div class="tut-foot"><button class="tut-skip" id="rs-cancel" data-i18n="fb.cancel"></button><span class="fb-msg"></span><button class="rs-go" id="rs-go"></button></div>
   </div>
   <div id="album" tabindex="-1" hidden>
     <div class="bk">
@@ -149,6 +162,15 @@
     <button id="btn-start" data-i18n="start.btn"></button>
     <p class="tip" data-i18n="start.tip"></p>
     <div class="langs" id="start-langs"></div>
+  </div>
+</div>
+
+<div id="rotate">
+  <div class="rot-card">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="17" y="9" width="16" height="30" rx="3.5"/><path d="M23 34.5h4"/><path d="M8.5 29a16 16 0 0 1 4.6-13.5"/><path d="M13.5 9.5v6.3H7.2"/><path d="M39.5 19a16 16 0 0 1-4.6 13.5"/><path d="M34.5 38.5v-6.3h6.3"/></svg>
+    <b data-i18n="rot.title"></b>
+    <p id="rot-note" data-i18n="rot.manual" hidden></p>
+    <div class="rot-btns"><button id="rot-go" data-i18n="rot.go"></button><button id="rot-keep" data-i18n="rot.keep"></button></div>
   </div>
 </div>
 
