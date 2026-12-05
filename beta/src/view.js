@@ -6,6 +6,8 @@ import { MAX_STAGE, START_CENTER } from './world.js';
 import { describeCell, ghostParts } from './viewmodel.js';
 import { Anim, ease } from './anim.js';
 import { Weather } from './weather.js';
+import { Sea } from './sea.js';
+import { Fish, Birds } from './wildlife.js';
 
 // 跟着季节变色的东西：换季时这些零件要重画，别的不用动
 const SEASONAL = new Set(['tree', 'garden', 'field']);
@@ -170,6 +172,9 @@ export class View {
     this.anim = new Anim();
     this.particles = new Particles(this.scene);
     this.weather = new Weather(this.scene);
+    this.sea = null; // 海面和鱼群要等有了世界（知道岸在哪儿）才做
+    this.fish = null;
+    this.birds = new Birds(this.scene);
     this.fx = 1; // 画质允许天气的粒子画几成，由 perf.js 调
     this.wet = 0; // 天有多阴（0-1），下雨下雪时慢慢变阴
     this.wetGoal = 0;
@@ -323,8 +328,12 @@ export class View {
       this.dropScatter();
     } else {
       this.terrain = buildTerrain(world);
-      this.scene.add(this.terrain.base, this.terrain.sea);
-      this.addGlints();
+      this.sea = new Sea(world);
+      this.sea.setDetail(SCENE.detail);
+      this.scene.add(this.terrain.base, this.sea.mesh);
+      this.fish = new Fish(this.scene, this.sea);
+      this.fish.setDetail(SCENE.detail);
+      this.setTime(this.dayT);
     }
     this.terrainGen = (this.terrainGen || 0) + 1;
     this.zoneLand = [];
@@ -339,29 +348,6 @@ export class View {
       }
     }
     this.frameStage(world.stage, true);
-  }
-
-  // 海面上忽明忽暗的波光
-  addGlints() {
-    const geo = new THREE.PlaneGeometry(0.55, 0.05);
-    geo.rotateX(-Math.PI / 2);
-    this.glints = [];
-    for (let i = 0; i < 36; i++) {
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false }));
-      // 只放在地图外面的海上
-      let x = 0;
-      let z = 0;
-      while (Math.abs(x) < HALF_SIZE + 0.6 && Math.abs(z) < HALF_SIZE + 0.6) {
-        x = (Math.random() - 0.5) * 48;
-        z = (Math.random() - 0.5) * 48;
-      }
-      m.position.set(x, -0.17, z);
-      m.scale.x = 0.6 + Math.random() * 0.9;
-      m.renderOrder = 2;
-      m.userData = { phase: Math.random() * 6.28, speed: 0.35 + Math.random() * 0.4, x0: x };
-      this.scene.add(m);
-      this.glints.push(m);
-    }
   }
 
   // 让影子不抖。
@@ -530,6 +516,8 @@ export class View {
     SCENE.detail = d;
     this.env.detail = d;
     this.dressStamp = sceneStamp();
+    if (this.sea) this.sea.setDetail(d);
+    if (this.fish) this.fish.setDetail(d);
     this.resync();
   }
 
@@ -636,7 +624,6 @@ export class View {
     this.sun.intensity *= this.seasonBright * (1 - w * 0.4);
     this.hemi.intensity *= this.seasonBright * (1 - w * 0.04);
     this.scene.background.lerp(_a.copy(OVERCAST).multiplyScalar(0.3 + this.sun.intensity * 0.2), w * 0.28);
-    if (this.terrain) this.terrain.seaMat.color.copy(this.scene.background);
 
     // 太阳从东(+x)到西(-x)，略偏南；夜里换成月亮
     let theta;
@@ -649,6 +636,7 @@ export class View {
 
     const night = t < 0.5 ? 0 : t < 0.95 ? smooth(0.5, 0.62, t) : 1 - smooth(0.95, 1, t);
     this.night = night;
+    if (this.sea) this.sea.light(this.scene.background, night, w);
     for (let g = 0; g < 3; g++) {
       const on = smooth(0.15 + g * 0.22, 0.35 + g * 0.22, night);
       mats.glow[g].emissiveIntensity = on * 1.5;
@@ -1382,16 +1370,24 @@ export class View {
         l.g.rotation.y = l.pr;
       }
     }
-    if (this.terrain) {
-      this.terrain.sea.position.y = -0.2 + Math.sin(this.time * 0.8) * 0.012;
-      const dim = 0.5 - this.night * 0.32;
-      for (const m of this.glints) {
-        const u = m.userData;
-        const s = Math.sin(this.time * u.speed + u.phase);
-        m.material.opacity = s > 0 ? s * s * dim : 0;
-        m.position.x = u.x0 + Math.sin(this.time * 0.15 + u.phase) * 0.4;
-      }
+    if (this.sea) {
+      this.sea.update(this.time);
+      this.fish.update(dt, this.sea.mesh.position.y);
     }
+    // 鸟要从镜头看得到的那片天上飞过。它们飞得高，画面上会比脚下的地面偏上一截：
+    // 每高一个单位，就得朝镜头这边挪 1/tan(俯角) 那么远，画面上才正好对着镜头中心
+    const lean = 1 / Math.tan(ELEV);
+    this.birds.update(dt, {
+      cx: this.target.x,
+      cz: this.target.z,
+      reach,
+      lift: [Math.sin(this.az) * lean, Math.cos(this.az) * lean],
+      night: this.night,
+      rain: this.raining,
+      snow: SCENE.snow,
+      season: SCENE.season,
+      fx: this.fx,
+    });
   }
 
   render(now = performance.now()) {

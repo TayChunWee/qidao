@@ -1463,7 +1463,7 @@ export function buildScatter(world, raised) {
   return { ground, puddles };
 }
 
-// 水下的浅滩、礁石和海面
+// 水下的浅滩和礁石（海面在 sea.js）
 export function buildTerrain(world) {
   const g = new Geo();
   for (let z = -1; z <= SIZE; z++) {
@@ -1495,11 +1495,5 @@ export function buildTerrain(world) {
   for (const [rx, rz, r] of rocks) g.ball(r, wx(rx), -0.42, wx(rz), C.rock, 0);
   const base = new THREE.Mesh(g.build(), mats.solid);
   base.receiveShadow = true;
-
-  const seaMat = new THREE.MeshBasicMaterial({ color: C.sea, transparent: true, opacity: 0.6, depthWrite: false });
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), seaMat);
-  sea.rotation.x = -Math.PI / 2;
-  sea.position.y = -0.2;
-  sea.renderOrder = 1;
-  return { base, sea, seaMat };
+  return { base };
 }
