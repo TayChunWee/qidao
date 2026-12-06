@@ -1514,7 +1514,8 @@ export class Game {
         this.act(this.hover);
         this.painting = !!(MOD[this.tool] && MOD[this.tool].paint);
       } else {
-        this.drag = { x: e.clientX, y: e.clientY };
+        // sx、sy：按下去的地方。抬起来时要是没挪过，就算点了一下
+        this.drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, left: e.button === 0 };
         cv.classList.add('grabbing');
         this.setHover(null);
       }
@@ -1529,8 +1530,11 @@ export class Game {
       this.painting = false;
       this.strokePushed = false;
       if (this.drag) {
+        const d = this.drag;
         this.drag = null;
         cv.classList.remove('grabbing');
+        // 没选工具、没拖动，只是点了一下：点在海上会惊到鱼
+        if (e && e.type === 'pointerup' && d.left && !this.tool && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) this.view.poke(e.clientX, e.clientY);
       }
       if (e && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
       this.refreshHover();
@@ -1711,6 +1715,7 @@ export class Game {
     const tool = this.tool;
     if (!tool) {
       this.peekAt(x, y);
+      this.view.poke(x, y); // 点在海上会惊到鱼
       return;
     }
     if (tool === 'move') return;
