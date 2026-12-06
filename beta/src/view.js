@@ -6,7 +6,7 @@ import { MAX_STAGE, START_CENTER } from './world.js';
 import { describeCell, ghostParts } from './viewmodel.js';
 import { Anim, ease } from './anim.js';
 import { Weather } from './weather.js';
-import { Sea } from './sea.js';
+import { Sea, SEA_LEVEL } from './sea.js';
 import { Fish, Birds } from './wildlife.js';
 
 // 跟着季节变色的东西：换季时这些零件要重画，别的不用动
@@ -175,6 +175,7 @@ export class View {
     this.sea = null; // 海面和鱼群要等有了世界（知道岸在哪儿）才做
     this.fish = null;
     this.birds = new Birds(this.scene);
+    this.scares = []; // 这一帧鸟影落在水面上的位置，给鱼看
     this.fx = 1; // 画质允许天气的粒子画几成，由 perf.js 调
     this.wet = 0; // 天有多阴（0-1），下雨下雪时慢慢变阴
     this.wetGoal = 0;
@@ -1370,10 +1371,6 @@ export class View {
         l.g.rotation.y = l.pr;
       }
     }
-    if (this.sea) {
-      this.sea.update(this.time);
-      this.fish.update(dt, this.sea.mesh.position.y);
-    }
     // 鸟要从镜头看得到的那片天上飞过。它们飞得高，画面上会比脚下的地面偏上一截：
     // 每高一个单位，就得朝镜头这边挪 1/tan(俯角) 那么远，画面上才正好对着镜头中心
     const lean = 1 / Math.tan(ELEV);
@@ -1388,6 +1385,43 @@ export class View {
       season: SCENE.season,
       fx: this.fx,
     });
+    if (this.sea) {
+      this.sea.update(this.time);
+      // 鸟的影子落在水面上的哪儿（顺着阳光从鸟往下找）：鱼看见影子掠过会惊散
+      const scares = this.scares;
+      scares.length = 0;
+      const sun = this.sun.position;
+      const aim = this.sun.target.position;
+      const fall = sun.y - aim.y;
+      if (fall > 3) {
+        for (const b of this.birds.list) {
+          const k = (b.y - SEA_LEVEL) / fall;
+          scares.push(b.x + (aim.x - sun.x) * k, b.z + (aim.z - sun.z) * k);
+        }
+      }
+      this.fish.update(dt, this.sea.mesh.position.y, scares);
+    }
+  }
+
+  // 玩家点了一下水面：附近的鱼惊散，溅起几点水花。点在陆地、池塘上不算
+  poke(clientX, clientY) {
+    if (!this.fish) return;
+    const hit = this.pick(clientX, clientY);
+    if (hit) {
+      const c = this.world.cell(hit.x, hit.z);
+      if (c && (!c.water || c.pond)) return;
+    }
+    const ray = this.raycaster.ray; // pick 刚把它对准了点的地方
+    if (Math.abs(ray.direction.y) < 1e-6) return;
+    const t = (SEA_LEVEL - ray.origin.y) / ray.direction.y;
+    const x = ray.origin.x + ray.direction.x * t;
+    const z = ray.origin.z + ray.direction.z * t;
+    if (this.sea.depth(x, z) < 0.25) return;
+    this.fish.startle(x, z, 1.5);
+    for (let i = 0; i < 4; i++) {
+      const a = Math.random() * 6.28;
+      this.particles.spawn('drop', x + Math.cos(a) * 0.06, SEA_LEVEL + 0.03, z + Math.sin(a) * 0.06, Math.cos(a) * 0.4, 1.1 + Math.random() * 0.6, Math.sin(a) * 0.4, 0.5, 0.04 + Math.random() * 0.03, -4.4);
+    }
   }
 
   render(now = performance.now()) {

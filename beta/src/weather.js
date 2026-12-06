@@ -7,6 +7,9 @@ const DRIFT_N = 300;
 const RIPPLE_N = 40;
 const TOP = 11; // 雨雪从多高的地方落下来
 const WIND = 0.9; // 往 +x 方向吹
+// 还没轮到落的叶子、花瓣放到这么高的地方：在镜头背后，画不出来。
+// （以前是放到海面下面，可海面是透明的、盖不住，斜着看过去它们就成了远海上的一颗颗小点）
+const AWAY = 1e5;
 
 // 每种飘的东西：下落速度、横向摆动、点的大小（世界单位）、有哪些颜色。
 // 雪是漫天下的（share：最多用到几成的点）；落叶和花瓣只从树上落下来（fromTrees），一棵树同时只有一两片
@@ -105,7 +108,7 @@ export class Weather {
     const fromTrees = DRIFT[this.kind].fromTrees;
     for (let i = 0; i < DRIFT_N; i++) {
       this.dp[i * 3] = cx + (Math.random() * 2 - 1) * r;
-      this.dp[i * 3 + 1] = fromTrees ? -9 : Math.random() * TOP;
+      this.dp[i * 3 + 1] = fromTrees ? AWAY : Math.random() * TOP;
       this.dp[i * 3 + 2] = cz + (Math.random() * 2 - 1) * r;
       this.dw[i] = fromTrees ? 0.2 + Math.random() * 6 : 0;
     }
@@ -240,7 +243,7 @@ export class Weather {
           p[k] += (WIND * d.wind + Math.sin(this.time * (1.6 + s) + s * 40) * d.sway) * dt;
           p[k + 2] += Math.cos(this.time * (1.3 + s) + s * 25) * d.sway * 0.7 * dt;
           if (p[k + 1] < 0.02) {
-            p[k + 1] = -9;
+            p[k + 1] = AWAY;
             this.dw[i] = 1.5 + Math.random() * 5;
           }
         }

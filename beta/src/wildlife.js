@@ -10,24 +10,32 @@ const _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 
 // ---------- 鱼群 ----------
-// 每群鱼有一个看不见的领头点，沿着"离岸差不多一样远"的那条线绕着岛游；
-// 领头点走过的路记下来，后面的鱼各自隔一段距离、偏一点点，顺着同一条路跟上，所以拐弯时整群像一条带子。
-// 画出来只是贴在水面上的一片片深色影子（一次绘制），尾巴在显卡里摆。
+// 每群鱼有一个看不见的领头点，沿着"离岸差不多一样远"的那条线绕着岛游；领头点走过的路记下来，
+// 每条鱼在这条路上有自己的位置（隔一段距离、偏一点点），但它是自己游过去的：有自己的位置和速度，朝那个位置追。
+// 所以拐弯时整群像一条带子，受了惊又能各逃各的，过后再聚拢。
+// 会动起来的几件事：
+//   鱼群自己时快时慢——游一阵，偶尔停下来松松散散地打转，偶尔一起窜一段；
+//   有一条独来独往的大鱼，小鱼离它近了四散逃开，整群看见它在前头就掉头，它偶尔还会朝近处的鱼群扑一下；
+//   飞鸟的影子掠过、玩家点一下水面，附近的鱼也会惊散。
+// 画出来只是贴在水面上的一片片深色影子（一次绘制），尾巴在显卡里摆，游得越快摆得越急。
 
 const FISH_MAX = 72;
 const TRAIL = 80; // 领头点走过的路记多少个点
 const STEP = 0.05; // 每走这么远记一个点
-// 画质低、中、高各有几群
+// 画质低、中、高各有几群；第四群是那条大鱼（所以低画质没有它）
 const SCHOOLS = [2, 4, 6];
+const LONER = 3;
+const FLEE = 1.45; // 小鱼离大鱼多近就逃
+const WARY = 2.1; // 领头点离大鱼多近，整群就加速、掉头
+const SHY = 0.2; // 鱼离岸最近到这儿
 
 const FISH_VERT = /* glsl */ `
-attribute vec3 aInfo; // 摆尾的相位、摆尾的快慢、深浅
-uniform float uTime;
+attribute vec3 aInfo; // 尾巴摆到哪儿了、摆多大、深浅
 varying float vA;
 void main() {
   vec3 p = position;
   float w = smoothstep(0.3, -0.62, p.z); // 头不动，越往尾巴摆得越大
-  p.x += sin(uTime * aInfo.y + aInfo.x + p.z * 5.0) * 0.17 * w;
+  p.x += sin(aInfo.x + p.z * 5.0) * 0.17 * aInfo.y * w;
   vA = aInfo.z;
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
 }`;
@@ -74,13 +82,17 @@ function fishGeometry() {
   return g;
 }
 
+const _slot = [0, 0, 0, 0]; // 一条鱼该在的位置和那儿的朝向
+const ease = (dt, rate) => 1 - Math.exp(-dt * rate);
+
 export class Fish {
   constructor(scene, sea) {
     this.sea = sea;
     this.time = 0;
-    this.uniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color() }, uAlpha: { value: 0.3 } };
+    this.uniforms = { uColor: { value: new THREE.Color() }, uAlpha: { value: 0.3 } };
     const geo = fishGeometry();
     this.info = new THREE.InstancedBufferAttribute(new Float32Array(FISH_MAX * 3), 3);
+    this.info.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aInfo', this.info);
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -96,6 +108,7 @@ export class Fish {
     this.mesh.count = 0;
     scene.add(this.mesh);
     this.schools = [];
+    this.loner = null;
     this.detail = -1;
     this.setDetail(2);
   }
@@ -106,26 +119,19 @@ export class Fish {
     const want = SCHOOLS[n];
     while (this.schools.length < want) this.schools.push(this.makeSchool(this.schools.length));
     this.schools.length = want;
-    // 每条鱼占一个位置：摆尾的相位、快慢、深浅一次写好
+    this.loner = this.schools.find((s) => s.loner) || null;
     let k = 0;
-    for (const s of this.schools) {
-      for (const f of s.fish) {
-        f.slot = k;
-        this.info.setXYZ(k, f.ph, f.wag, f.shade);
-        k++;
-      }
-    }
-    this.info.needsUpdate = true;
+    for (const s of this.schools) for (const f of s.fish) f.slot = k++;
     this.mesh.count = k;
   }
 
   makeSchool(i) {
     const sea = this.sea;
-    // 第五群是独来独往的一条大鱼，别的都是一群小鱼
-    const loner = i === 4;
+    const loner = i === LONER;
     const n = loner ? 1 : 6 + Math.floor(Math.random() * 6);
     const size = loner ? 0.52 : 0.2 + Math.random() * 0.09;
     const s = {
+      loner,
       want: loner ? 2.3 : 0.75 + Math.random() * 1.7, // 喜欢离岸多远
       dir: Math.random() < 0.5 ? 1 : -1, // 顺时针还是逆时针绕岛
       speed: loner ? 0.3 : 0.34 + Math.random() * 0.24,
@@ -134,9 +140,20 @@ export class Fish {
       z: 0,
       hx: 1,
       hz: 0,
+      v: 0, // 领头点现在游多快
       moved: 0,
       head: 0,
       trail: new Float32Array(TRAIL * 4),
+      mode: 'cruise', // 'cruise' 照常游、'idle' 停下来打转、'dash' 一起窜一段
+      modeT: 5 + Math.random() * 14,
+      pace: 1, // 快慢（照常是 1）
+      spread: 1, // 队伍拉多开
+      rush: 0, // 受了惊，要快游一阵（慢慢消下去）
+      flipCool: 0, // 刚掉过头，过一阵才能再掉
+      lunge: 0, // 大鱼：还要扑多久
+      lungeCool: 6 + Math.random() * 8,
+      tx: 0,
+      tz: 0,
       fish: [],
     };
     const long = 0.45 + n * 0.13; // 这一群前后拉多长
@@ -145,9 +162,20 @@ export class Fish {
         back: loner ? 0 : (k / n) * long + Math.random() * 0.12,
         side: loner ? 0 : (Math.random() * 2 - 1) * 0.34,
         size: size * (0.85 + Math.random() * 0.3),
-        ph: Math.random() * 6.28,
-        wag: (loner ? 5 : 8.5 + Math.random() * 3) * (s.speed / 0.4),
+        ph: Math.random() * 6.28, // 尾巴摆到哪儿了
+        w1: Math.random() * 6.28, // 在队伍里前后、左右晃悠的节拍
+        w2: Math.random() * 6.28,
         shade: 0.8 + Math.random() * 0.2,
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+        hx: 1,
+        hz: 0,
+        panic: 0, // 还要逃多久
+        burst: 0, // 逃得多快
+        fx: 0, // 往哪儿逃
+        fz: 0,
         slot: 0,
       });
     }
@@ -160,8 +188,15 @@ export class Fish {
     s.hx = -Math.sin(a) * s.dir;
     s.hz = Math.cos(a) * s.dir;
     for (let k = 0; k < TRAIL; k++) s.trail.set([s.x, s.z, s.hx, s.hz], k * 4);
-    // 先悄悄游一阵，把身后那条路铺出来
+    // 先悄悄游一阵，把身后那条路铺出来，再把鱼摆到各自的位置上
     for (let k = 0; k < 500; k++) this.lead(s, 0.05, k * 0.05);
+    for (const f of s.fish) {
+      this.place(s, f, 0);
+      f.x = _slot[0];
+      f.z = _slot[1];
+      f.hx = _slot[2];
+      f.hz = _slot[3];
+    }
     return s;
   }
 
@@ -170,34 +205,56 @@ export class Fish {
     const sea = this.sea;
     const e = 0.22;
     const d = sea.depth(s.x, s.z);
-    // 哪个方向离岸越来越远
-    let gx = sea.depth(s.x + e, s.z) - sea.depth(s.x - e, s.z);
-    let gz = sea.depth(s.x, s.z + e) - sea.depth(s.x, s.z - e);
-    let gl = Math.hypot(gx, gz);
-    if (gl < 1e-3) {
-      // 远海上分不出远近：背着岛心的方向就是往外
-      gx = s.x;
-      gz = s.z;
-      gl = Math.hypot(gx, gz) || 1;
+    let tx;
+    let tz;
+    let v;
+    let turn;
+    if (s.lunge > 0) {
+      // 大鱼在扑：直冲着那群鱼去，到了跟前、时间到了、或者水太浅了就收住
+      s.lunge -= dt;
+      tx = s.tx - s.x;
+      tz = s.tz - s.z;
+      if (Math.hypot(tx, tz) < 0.3 || d < 0.6) s.lunge = 0;
+      v = 1.9;
+      turn = 7;
+    } else {
+      // 哪个方向离岸越来越远
+      let gx = sea.depth(s.x + e, s.z) - sea.depth(s.x - e, s.z);
+      let gz = sea.depth(s.x, s.z + e) - sea.depth(s.x, s.z - e);
+      let gl = Math.hypot(gx, gz);
+      if (gl < 1e-3) {
+        // 远海上分不出远近：背着岛心的方向就是往外
+        gx = s.x;
+        gz = s.z;
+        gl = Math.hypot(gx, gz) || 1;
+      }
+      gx /= gl;
+      gz /= gl;
+      // 沿着岸线走，同时慢慢靠回自己喜欢的深浅（这个深浅自己也在缓缓变，路线才不死板）
+      const want = s.want + Math.sin(time * 0.21 + s.ph) * 0.38;
+      const pull = Math.max(-1, Math.min(1, (want - d) * 1.4));
+      tx = -gz * s.dir + gx * pull;
+      tz = gx * s.dir + gz * pull;
+      v = s.speed * s.pace * (1 + s.rush * 1.3) * (1 + 0.3 * Math.sin(time * 0.47 + s.ph * 2));
+      turn = 2.2 + s.rush * 2.6;
     }
-    gx /= gl;
-    gz /= gl;
-    // 沿着岸线走，同时慢慢靠回自己喜欢的深浅（这个深浅自己也在缓缓变，路线才不死板）
-    const want = s.want + Math.sin(time * 0.21 + s.ph) * 0.38;
-    const pull = Math.max(-1, Math.min(1, (want - d) * 1.4));
-    let tx = -gz * s.dir + gx * pull;
-    let tz = gx * s.dir + gz * pull;
     const tl = Math.hypot(tx, tz) || 1;
-    const k = 1 - Math.exp(-dt * 2.2);
+    const k = ease(dt, turn);
     s.hx += (tx / tl - s.hx) * k;
     s.hz += (tz / tl - s.hz) * k;
-    const hl = Math.hypot(s.hx, s.hz) || 1;
-    s.hx /= hl;
-    s.hz /= hl;
-    const v = s.speed * (1 + 0.3 * Math.sin(time * 0.47 + s.ph * 2));
-    s.x += s.hx * v * dt;
-    s.z += s.hz * v * dt;
-    s.moved += v * dt;
+    const hl = Math.hypot(s.hx, s.hz);
+    if (hl < 1e-3) {
+      // 正好掉头掉到一半、两个方向抵消了：先往外拐
+      s.hx = -tz / tl;
+      s.hz = tx / tl;
+    } else {
+      s.hx /= hl;
+      s.hz /= hl;
+    }
+    s.v += (v - s.v) * ease(dt, 5);
+    s.x += s.hx * s.v * dt;
+    s.z += s.hz * s.v * dt;
+    s.moved += s.v * dt;
     while (s.moved >= STEP) {
       s.moved -= STEP;
       s.head = (s.head + 1) % TRAIL;
@@ -205,40 +262,243 @@ export class Fish {
     }
   }
 
-  // y：海面现在的高度
-  update(dt, y) {
+  // 这条鱼此刻该在哪儿：领头点身后的那段路上，偏一点点。结果写进 _slot
+  place(s, f, t) {
+    // 在队伍里的位置不是钉死的：前后、左右慢慢晃悠，停下来打转的时候晃得更开
+    const loose = s.spread * s.spread;
+    const back = Math.max(0, f.back * s.spread + Math.sin(t * 0.37 + f.w1) * 0.09 * loose);
+    let side = f.side * s.spread + Math.sin(t * 0.53 + f.w2) * 0.07 * loose;
+    // 记下的最新一个点在领头点身后 s.moved 处，所以要减掉；多退一小格，免得排头的鱼跑到最新那个点前面去
+    const at = (back + STEP - s.moved) / STEP;
+    const i0 = Math.min(TRAIL - 2, Math.floor(at));
+    const u = Math.min(1, at - i0);
+    const tr = s.trail;
+    const a = ((s.head - i0 + TRAIL) % TRAIL) * 4;
+    const b = ((s.head - i0 - 1 + TRAIL) % TRAIL) * 4;
+    const px = tr[a] + (tr[b] - tr[a]) * u;
+    const pz = tr[a + 1] + (tr[b + 1] - tr[a + 1]) * u;
+    const hx = tr[a + 2] + (tr[b + 2] - tr[a + 2]) * u;
+    const hz = tr[a + 3] + (tr[b + 3] - tr[a + 3]) * u;
+    // 偏出去的那一点要是贴到岸了，就往队伍中间靠
+    if (this.sea.depth(px + hz * side, pz - hx * side) < SHY + 0.05) side *= 0.25;
+    _slot[0] = px + hz * side;
+    _slot[1] = pz - hx * side;
+    _slot[2] = hx;
+    _slot[3] = hz;
+  }
+
+  // 一条鱼受惊：背着 (x, z) 逃，各偏一个角度，所以是四散开；power 0-1，越大逃得越久越快
+  spook(f, x, z, power) {
+    let ax = f.x - x;
+    let az = f.z - z;
+    const al = Math.hypot(ax, az);
+    if (al < 1e-3) {
+      ax = f.hx;
+      az = f.hz;
+    } else {
+      ax /= al;
+      az /= al;
+    }
+    const turn = (Math.random() - 0.5) * 1.5;
+    const c = Math.cos(turn);
+    const sn = Math.sin(turn);
+    f.fx = ax * c - az * sn;
+    f.fz = ax * sn + az * c;
+    f.panic = (0.5 + Math.random() * 0.45) * (0.6 + 0.4 * power);
+    f.burst = (1.5 + Math.random() * 0.8) * (0.55 + 0.45 * power);
+  }
+
+  // 水面上 (x, z) 这儿出了动静（有人点了一下水、鸟影掠过）：r 以内的鱼惊散，近处的鱼群快游一阵。
+  // 返回惊动了几条
+  startle(x, z, r, power = 1) {
+    let n = 0;
+    for (const s of this.schools) {
+      if (Math.hypot(s.x - x, s.z - z) < r + 0.6) s.rush = Math.max(s.rush, power);
+      if (s.loner) continue;
+      for (const f of s.fish) {
+        if (f.panic > 0.25) continue;
+        const d = Math.hypot(f.x - x, f.z - z);
+        if (d < r) {
+          this.spook(f, x, z, power * (1 - (d / r) * 0.5));
+          n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  // 鱼群自己的节奏：游一阵，偶尔停下来打转，偶尔一起窜一段
+  pace(s, dt) {
+    s.rush = Math.max(0, s.rush - dt * 0.55);
+    s.flipCool -= dt;
+    if (s.loner) return;
+    s.modeT -= dt;
+    if (s.rush > 0.3 && s.mode !== 'cruise') {
+      s.mode = 'cruise';
+      s.modeT = 6 + Math.random() * 8;
+    }
+    if (s.modeT <= 0) {
+      if (s.mode !== 'cruise') {
+        s.mode = 'cruise';
+        s.modeT = 9 + Math.random() * 13;
+      } else if (Math.random() < 0.55) {
+        s.mode = 'idle';
+        s.modeT = 3.5 + Math.random() * 3.5;
+      } else {
+        s.mode = 'dash';
+        s.modeT = 1.1 + Math.random() * 0.8;
+      }
+    }
+    const pace = s.mode === 'idle' ? 0.2 : s.mode === 'dash' ? 2.1 : 1;
+    const spread = s.mode === 'idle' ? 1.5 : s.mode === 'dash' ? 0.82 : 1;
+    s.pace += (pace - s.pace) * ease(dt, 1.6);
+    s.spread += (spread - s.spread) * ease(dt, 1);
+  }
+
+  // 大鱼找近处的鱼扑一下
+  hunt(L, dt) {
+    L.lungeCool -= dt;
+    if (L.lunge > 0 || L.lungeCool > 0) return;
+    let best = null;
+    let near = 2.4;
+    for (const s of this.schools) {
+      if (s.loner) continue;
+      for (const f of s.fish) {
+        const d = Math.hypot(f.x - L.x, f.z - L.z);
+        if (d < near && this.sea.depth(f.x, f.z) > 0.7) {
+          near = d;
+          best = f;
+        }
+      }
+    }
+    if (!best) return;
+    L.tx = best.x;
+    L.tz = best.z;
+    L.lunge = 0.85;
+    L.lungeCool = 9 + Math.random() * 10;
+  }
+
+  // y：海面现在的高度；scares：这一帧水面上有动静的地方 [x, z, x, z, …]（鸟的影子）
+  update(dt, y, scares) {
+    dt = Math.min(dt, 0.1);
     this.time += dt;
     const t = this.time;
     const sea = this.sea;
-    this.uniforms.uTime.value = t % 6283.1853;
     // 影子的颜色跟着海水走：比深水再暗一截
     this.uniforms.uColor.value.copy(sea.deep).multiplyScalar(0.42);
     this.uniforms.uAlpha.value = 0.4 - sea.night * 0.12;
+    const L = this.loner;
+    if (L) this.hunt(L, dt);
+    if (scares) for (let i = 0; i < scares.length; i += 2) this.startle(scares[i], scares[i + 1], 0.75, 0.7);
+    const info = this.info.array;
     for (const s of this.schools) {
-      this.lead(s, Math.min(dt, 0.1), t);
-      const tr = s.trail;
+      this.pace(s, dt);
+      if (L && !s.loner) {
+        // 大鱼近了：整群快游；它要是在前头，掉头
+        const px = L.x - s.x;
+        const pz = L.z - s.z;
+        const pd = Math.hypot(px, pz);
+        if (pd < WARY) {
+          s.rush = 1;
+          if (s.flipCool <= 0 && px * s.hx + pz * s.hz > pd * 0.3) {
+            s.dir = -s.dir;
+            s.flipCool = 7;
+          }
+        }
+      }
+      this.lead(s, dt, t);
       for (const f of s.fish) {
-        // 这条鱼在领头点身后多远：到那段路上取位置和朝向。
-        // 记下的最新一个点在领头点身后 s.moved 处，所以要减掉；多退一小格，免得排头的鱼跑到最新那个点前面去
-        const at = (f.back + STEP - s.moved) / STEP;
-        const i0 = Math.min(TRAIL - 2, Math.floor(at));
-        const u = Math.min(1, at - i0);
-        const a = ((s.head - i0 + TRAIL) % TRAIL) * 4;
-        const b = ((s.head - i0 - 1 + TRAIL) % TRAIL) * 4;
-        let px = tr[a] + (tr[b] - tr[a]) * u;
-        let pz = tr[a + 1] + (tr[b + 1] - tr[a + 1]) * u;
-        const hx = tr[a + 2] + (tr[b + 2] - tr[a + 2]) * u;
-        const hz = tr[a + 3] + (tr[b + 3] - tr[a + 3]) * u;
-        let side = f.side + Math.sin(t * 0.7 + f.ph) * 0.05;
-        // 偏出去的那一点要是贴到岸了，就往队伍中间靠
-        if (sea.depth(px + hz * side, pz - hx * side) < 0.2) side *= 0.25;
-        px += hz * side;
-        pz -= hx * side;
-        _q.setFromAxisAngle(_up, Math.atan2(hx, hz));
-        _m.compose(_p.set(px, y + 0.008, pz), _q, _s.set(f.size, 1, f.size));
+        let speed;
+        if (s.loner) {
+          f.x = s.x;
+          f.z = s.z;
+          f.hx = s.hx;
+          f.hz = s.hz;
+          speed = s.v;
+        } else {
+          this.place(s, f, t);
+          if (L && f.panic <= 0.25 && Math.hypot(f.x - L.x, f.z - L.z) < FLEE) this.spook(f, L.x, L.z, 1);
+          // 想要的速度：逃的时候背着吓到它的东西冲出去、越冲越慢；平时朝自己的位置追，离得越远追得越急
+          let wx;
+          let wz;
+          let quick;
+          if (f.panic > 0) {
+            f.panic -= dt;
+            const go = f.burst * (0.3 + 0.7 * Math.min(1, f.panic / 0.4));
+            wx = f.fx * go;
+            wz = f.fz * go;
+            quick = 9;
+          } else {
+            wx = _slot[2] * s.v + (_slot[0] - f.x) * 2.6;
+            wz = _slot[3] * s.v + (_slot[1] - f.z) * 2.6;
+            const top = s.v + 0.85;
+            const wl = Math.hypot(wx, wz);
+            if (wl > top) {
+              wx *= top / wl;
+              wz *= top / wl;
+            }
+            quick = 4;
+          }
+          const k = ease(dt, quick);
+          f.vx += (wx - f.vx) * k;
+          f.vz += (wz - f.vz) * k;
+          const ox = f.x;
+          const oz = f.z;
+          f.x += f.vx * dt;
+          f.z += f.vz * dt;
+          // 不上岸：太靠岸了就顺着"离岸越来越远"的方向挪回来，往岸上冲的那部分速度抹掉；挪不回来就退回上一步
+          const d = sea.depth(f.x, f.z);
+          if (d < SHY) {
+            const e = 0.12;
+            let gx = sea.depth(f.x + e, f.z) - sea.depth(f.x - e, f.z);
+            let gz = sea.depth(f.x, f.z + e) - sea.depth(f.x, f.z - e);
+            const gl = Math.hypot(gx, gz);
+            if (gl > 1e-4) {
+              gx /= gl;
+              gz /= gl;
+              f.x += gx * (SHY - d);
+              f.z += gz * (SHY - d);
+              const into = f.vx * gx + f.vz * gz;
+              if (into < 0) {
+                f.vx -= gx * into;
+                f.vz -= gz * into;
+              }
+              const flee = f.fx * gx + f.fz * gz;
+              if (flee < 0) {
+                f.fx -= gx * flee * 2;
+                f.fz -= gz * flee * 2;
+              }
+            }
+            if (sea.depth(f.x, f.z) < SHY * 0.7) {
+              f.x = ox;
+              f.z = oz;
+              f.vx = 0;
+              f.vz = 0;
+              f.panic = 0;
+            }
+          }
+          speed = Math.hypot(f.vx, f.vz);
+          // 脸朝着游的方向；几乎不动的时候朝着队伍的方向
+          const tx = f.vx + _slot[2] * 0.1;
+          const tz = f.vz + _slot[3] * 0.1;
+          const tl = Math.hypot(tx, tz) || 1;
+          const hk = ease(dt, 9);
+          f.hx += (tx / tl - f.hx) * hk;
+          f.hz += (tz / tl - f.hz) * hk;
+        }
+        // 尾巴：游得越快摆得越急、越大
+        const big = s.loner ? 0.5 : 1;
+        f.ph = (f.ph + dt * (3.5 + speed * 15) * big) % 6283.1853;
+        const o = f.slot * 3;
+        info[o] = f.ph;
+        info[o + 1] = 0.55 + Math.min(1, speed / 0.9) * 0.75;
+        info[o + 2] = f.shade;
+        _q.setFromAxisAngle(_up, Math.atan2(f.hx, f.hz));
+        _m.compose(_p.set(f.x, y + 0.008, f.z), _q, _s.set(f.size, 1, f.size));
         this.mesh.setMatrixAt(f.slot, _m);
       }
     }
+    this.info.needsUpdate = true;
     this.mesh.instanceMatrix.needsUpdate = true;
   }
 }
@@ -374,6 +634,10 @@ export class Birds {
       const along = b.speed * b.t;
       const sway = Math.sin(b.t * 0.6 + b.ph) * 0.25;
       _p.set(b.sx + b.dx * along + b.dz * sway, b.y + Math.sin(b.t * 0.9 + b.ph) * 0.1 - beat * 0.022, b.sz + b.dz * along - b.dx * sway);
+      // 记下自己在哪儿：鱼要知道影子落在哪片水上
+      b.x = _p.x;
+      b.y = _p.y;
+      b.z = _p.z;
       _q.setFromAxisAngle(_up, Math.atan2(b.dx, b.dz));
       _m.compose(_p, _q, _s.setScalar(b.size));
       body.setMatrixAt(i, _m);
