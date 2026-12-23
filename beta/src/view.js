@@ -448,13 +448,30 @@ export class View {
     };
   }
 
+  // 竖着拿的手机上下都是海：凑近到陆地的左右两头快碰到屏幕边，格子大些好点。返回比平时再放大几倍
+  tallZoom(f) {
+    let half = 0; // 陆地从镜头中心往左右最远伸出多少。镜头斜着看，每次转九十度，两条对角线都要算
+    if (this.world) {
+      for (let z = 0; z < SIZE; z++) {
+        for (let x = 0; x < SIZE; x++) {
+          const c = this.world.cell(x, z);
+          if (c.locked || c.water) continue;
+          const p = this.cellCenter(x, z);
+          half = Math.max(half, Math.abs(p.x - f.x - (p.z - f.z)), Math.abs(p.x - f.x + (p.z - f.z)));
+        }
+      }
+    }
+    if (!half) return 1.18;
+    const fit = (this.viewH * this.w) / this.h / (Math.SQRT2 * (half + 1)) / f.zoom;
+    return Math.min(1.75, Math.max(1.18, fit));
+  }
+
   // 把镜头和阴影范围对准小岛现在的大小
   frameStage(stage, instant = false) {
     const f = FRAMES[stage];
     this.frame = f;
     this.targetGoal.set(f.x, 0.7, f.z);
-    // 竖着拿的手机上下都是海、两边正好装下：再凑近一点，格子大些好点
-    this.zoomGoal = f.zoom * (this.w / this.h < 0.75 ? 1.18 : 1);
+    this.zoomGoal = f.zoom * (this.w / this.h < 0.75 ? this.tallZoom(f) : 1);
     if (instant) {
       this.target.copy(this.targetGoal);
       this.zoom = this.zoomGoal;

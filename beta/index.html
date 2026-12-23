@@ -88,7 +88,7 @@
 
   <div id="bubbles"></div>
   <div id="hint"></div>
-  <div id="toast"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <div id="fps" hidden></div>
   <div class="panel" id="tooltip"></div>
   <div class="panel" id="tutorial" hidden></div>
@@ -102,7 +102,7 @@
   </div>
   <div class="panel" id="backup" hidden>
     <h3 data-i18n="bk.title"></h3>
-    <div class="seg" id="bk-mode"><button data-mode="out" data-i18n="bk.out"></button><button data-mode="in" data-i18n="bk.in"></button></div>
+    <div class="seg" id="bk-mode"><button data-mode="out" data-i18n="bk.out"></button><button data-mode="in" data-i18n="bk.in"></button><button data-mode="old" data-i18n="bk.old" hidden></button></div>
     <p class="s-note" id="bk-note"></p>
     <textarea id="bk-text" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
     <div class="tut-foot"><span class="fb-msg" id="bk-msg"></span><button class="tut-skip" id="bk-close" data-i18n="cr.close"></button><button class="tut-next" id="bk-go"></button></div>
@@ -158,6 +158,7 @@
 <div id="start">
   <div class="start-card">
     <h1 data-i18n="logo">栖岛</h1>
+    <p class="roman" data-i18n="logo.roman"></p>
     <p class="sub" data-i18n="start.sub"></p>
     <button id="btn-start" data-i18n="start.btn"></button>
     <p class="tip" data-i18n="start.tip"></p>

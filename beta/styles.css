@@ -94,6 +94,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   padding: 16px 28px 30px 16px; overflow-y: auto; scrollbar-width: none;
 }
 #wishes::-webkit-scrollbar { display: none; }
+/* 下面还有卡片没露出来：贴着底边的一颗小箭头。自己不占地方，也就不影响卡片的排列 */
+.wish-more { display: none; position: sticky; bottom: -26px; order: 9; flex: none; align-self: flex-start; z-index: 1; width: 32px; height: 18px; margin: -26px 0 0 calc(var(--wish-w) / 2 - 16px); border-radius: 9px; color: var(--ink-soft); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(90, 60, 40, 0.22); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.wish-more.show { opacity: 1; pointer-events: auto; }
+.wish-more i { display: grid; place-items: center; height: 100%; transform: rotate(90deg); }
+.wish-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (min-width: 701px) and (min-height: 501px) { .wish-more { display: block; } }
 
 .arrival {
   display: none; flex: none; order: 3; align-self: flex-start; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 14px;
@@ -105,7 +111,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .arrival.coming span { color: var(--good); animation: pulse 1.4s ease-in-out infinite; }
 .arrival.coming span::after { content: "…"; }
 /* 居民数这一颗同时是图鉴的入口：前面一本小册子；图鉴里新点亮了人时描一圈金边，打开看过就收起 */
-.arrival { cursor: pointer; pointer-events: auto; }
+.arrival { cursor: pointer; pointer-events: auto; text-align: left; }
 .arrival .al-ico { flex: none; width: 15px; height: 15px; margin-right: -3px; color: var(--accent-ink); }
 .arrival .al-ico svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .arrival.fresh { box-shadow: 0 0 0 2px var(--gold); animation: fresh 1.3s ease-in-out infinite; }
@@ -643,18 +649,18 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 }
 .tool[hidden] { display: none; }
 .tool .need { display: none; }
-/* 还没解锁的模块：灰掉，中间标出需要的繁荣度 */
-.tool.locked img { filter: grayscale(1) opacity(0.32); }
+/* 还没解锁的模块：灰掉，右上角标出几级解锁；样子要看得出来，才知道往后有什么 */
+.tool.locked img { filter: grayscale(0.85) opacity(0.5); }
 .tool.locked .key { visibility: hidden; }
 /* 一页里第十个以后的没有数字键 */
 .tool .key:empty { display: none; }
 .tool.locked .name { color: var(--ink-soft); }
 .tool.locked .need {
-  position: absolute; left: 50%; top: calc(var(--tool) * 0.26); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 2px; padding: 1px 7px 1px 5px; border-radius: 10px;
-  background: rgba(90, 70, 60, 0.82); color: #fff8ec; font-size: 11px; font-weight: 700; white-space: nowrap;
+  position: absolute; right: 1px; top: 1px;
+  display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; border-radius: 8px;
+  background: rgba(90, 70, 60, 0.86); color: #fff8ec; font-size: 10px; line-height: 15px; font-weight: 700; white-space: nowrap;
 }
-.tool.locked .need svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.tool.locked .need svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .tool.locked .need em { font-style: normal; }
 .tool.locked:hover img { transform: none; }
 .tool.fresh { box-shadow: 0 0 0 2px var(--gold); animation: fresh 1.3s ease-in-out infinite; }
@@ -755,6 +761,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 .tag.near .avatar { transform: scale(1.1); }
 .tag b { display: none; padding: 2px 9px; border-radius: 11px; background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(90, 60, 40, 0.2); font-size: 12px; white-space: nowrap; }
 .tag.near b { display: block; }
+.tag b i { margin-left: 7px; font-style: normal; font-weight: 400; font-size: 11px; color: var(--ink-soft); }
 .wish.peek { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
 
 /* 旅客的卡片：青绿色的细边、头像外面一圈青绿（手机上卡片只剩头像，靠这一圈认），只有两个心愿所以只留两颗圆点 */
@@ -795,6 +802,9 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 .start-card { text-align: center; animation: float 5s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(-6px); } }
 .start-card h1 { font-size: clamp(54px, 9vw, 92px); letter-spacing: 0.18em; margin-right: -0.18em; font-weight: 800; color: #6b5345; text-shadow: 0 4px 0 rgba(255, 255, 255, 0.7); }
+/* 英文、日文标题下面的读音，中文是空的 */
+.start-card .roman { margin: -2px -0.32em 8px 0; font-size: 17px; font-weight: 700; letter-spacing: 0.32em; color: #8a6f5f; }
+.start-card .roman:empty { display: none; }
 .start-card .sub { font-size: 16px; letter-spacing: 0.3em; margin-right: -0.3em; color: var(--ink-soft); margin-top: 4px; }
 #btn-start {
   margin-top: 36px; padding: 14px 44px; border-radius: 26px; font-size: 18px; font-weight: 700; letter-spacing: 0.1em;
@@ -992,7 +1002,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
 
   /* 工具栏：模块可以左右滑，搬动、拆除、撤销、重做固定在右边排成两行 */
   #toolbar-wrap { bottom: 8px; padding: 0 8px; gap: 5px; }
-  .tab { padding: 5px 18px; }
+  .tab { padding: 5px 18px; white-space: nowrap; }
   #toolbar { width: 100%; max-width: 620px; align-items: center; gap: 0; padding: 6px 8px; border-radius: 22px; }
   #tool-list { flex: 1; min-width: 0; align-items: flex-end; gap: 2px; padding: 8px 4px 3px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #tool-list::-webkit-scrollbar { display: none; }
@@ -1002,7 +1012,10 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   :lang(en) .tool .name, :lang(ja) .tool .name { font-size: 10px; letter-spacing: -0.04em; }
   .tb-sep { margin: 4px 7px; }
   #acts { display: grid; grid-template-columns: 40px; gap: 2px; }
-  .tool.act[data-id="undo"], .tool.act[data-id="redo"] { display: none; }
+  /* 手机上不常驻撤销、重做；用鼠标的（矮屏笔记本、窄窗口）照样有，四颗排成两列 */
+  body.touch .tool.act[data-id="undo"], body.touch .tool.act[data-id="redo"] { display: none; }
+  body:not(.touch) #acts { grid-template-columns: 40px 40px; }
+  .tool.act .key { display: none; }
   .tool.act { width: 40px; padding: 3px 0 2px; border-radius: 12px; }
   .tool.act .glyph { width: 100%; height: 20px; }
   .tool.act svg { width: 19px; height: 19px; }
@@ -1083,14 +1096,16 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
 
 /* 横着拿手机：屏幕矮，头像排进顶上那一排，分页挪到工具栏左边，给中间的小岛腾地方 */
 @media (max-height: 500px) and (min-width: 560px) {
-  #wishes { top: 0; left: 172px; right: 196px; padding: 4px 4px 8px; }
+  /* 右边让出指南针和那排按钮；居民数贴住这一排的右头，头像再多也看得见、点得到 */
+  #wishes { top: 0; left: 172px; right: 252px; padding: 4px 4px 8px; }
+  #wishes .arrival { position: sticky; right: 0; z-index: 1; background: rgb(var(--paper-rgb)); }
   #wish-detail { top: 62px; right: auto; width: 320px; }
   #toolbar-wrap { flex-direction: row; justify-content: center; align-items: center; gap: 8px; }
-  #tabs { flex-direction: column; gap: 5px; }
+  #tabs { flex: none; flex-direction: column; gap: 5px; }
   #toolbar { width: auto; flex: 0 1 620px; min-width: 0; }
   #aimbar { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 6px; }
   #toast { bottom: 150px; }
-  #tutorial { bottom: 104px; }
+  #tutorial { top: 62px; bottom: auto; z-index: 2; }
   #fps { top: 62px; }
   #levelup { padding-top: 64px; }
 }

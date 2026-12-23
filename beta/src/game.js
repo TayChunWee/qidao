@@ -174,6 +174,7 @@ export class Game {
     this.wx = 'auto'; // 天气：'auto' 照常，'clear'、'wet' 是测试用的强制晴天、强制雨雪
     this.started = false;
     this.tiers = {};
+    this.leads = {}; // 岛上有没有他能考虑的空房子了
     this.bonusDone = {};
     this.hover = null;
     this.hoverKey = '';
@@ -297,6 +298,7 @@ export class Game {
       aimCancel: () => this.cancelAim(),
       sendFeedback: (data) => sendFeedback({ ...data, info: this.feedbackInfo() }),
       exportSave: () => encodeSave(this.snapshot()),
+      brokenSave: () => this.readRaw(BROKEN_KEY) || '',
       islandInfo: () => ({ level: this.level + 1, people: this.roster.length }),
       backedUp: () => {
         this.settings.bkLevel = this.level;
@@ -395,7 +397,10 @@ export class Game {
     this.refreshAim();
     // 老存档已经玩到后面、从没备份过的：开始一小会儿以后提醒一次
     this.nudgeBackup(25000);
-    if (this.saveTrouble) this.ui.notice(t(this.saveTrouble), this.saveTrouble === 'save.stuck' ? { label: t('toast.backup.go'), run: () => this.ui.openBackup() } : null);
+    if (this.saveTrouble) {
+      const go = { 'save.stuck': ['toast.backup.go', 'out'], 'save.broken': ['bk.oldGo', 'old'] }[this.saveTrouble];
+      this.ui.notice(t(this.saveTrouble), go ? { label: t(go[0]), run: () => this.ui.openBackup(go[1]) } : null);
+    }
     // 第一次玩看完整的说明；玩过旧版本的只补看"让小岛长大"那一步
     if (!this.settings.tutorialDone || !this.settings.growthTipDone) {
       const from = this.settings.tutorialDone ? -1 : 0;
@@ -412,9 +417,9 @@ export class Game {
   }
 
   // 浏览器里现在存着的那份存档的原文。浏览器不让读的时候当作没有
-  readRaw() {
+  readRaw(key = SAVE_KEY) {
     try {
-      return localStorage.getItem(SAVE_KEY);
+      return localStorage.getItem(key);
     } catch (e) {
       return null;
     }
@@ -599,6 +604,7 @@ export class Game {
       ...this.logInfo(),
       `第 ${this.day + 1} 天，画质 ${this.settings.quality}，帧率上限 ${this.settings.fps}，音乐 ${this.settings.track}，界面 ${this.settings.theme}，${this.ui.dock ? `单手版式 ${this.settings.hand}` : '非单手版式'}`,
       `窗口 ${window.innerWidth}×${window.innerHeight}（像素比 ${window.devicePixelRatio}）`,
+      ...(this.readRaw(BROKEN_KEY) ? ['浏览器里留着一份没读出来的旧存档'] : []),
       navigator.userAgent,
     ].join('\n');
   }
@@ -671,6 +677,7 @@ export class Game {
     this.roster = [];
     this.residents = [];
     this.tiers = {};
+    this.leads = {}; // 岛上有没有他能考虑的空房子了
     this.bonusDone = {};
     this.level = 0;
     this.done = false;
@@ -758,6 +765,7 @@ export class Game {
     this.results.forEach((r, i) => {
       this.roster[i].homeKey = r.key;
       this.tiers[r.id] = r.tier;
+      this.leads[r.id] = r.lead;
       this.bonusDone[r.id] = !!(r.bonus && r.bonus.done);
     });
   }
@@ -844,13 +852,18 @@ export class Game {
       this.seek = { id: next, ver: this.worldVer, it: seekHousing(this.world, this.roster, this.results, ARCHETYPES[next]) };
     }
     const id = this.seek.id;
-    const until = performance.now() + SEEK_MS;
-    let step;
-    do step = this.seek.it.next();
-    while (!step.done && performance.now() < until);
-    if (!step.done) return;
+    if (!this.seek.found) {
+      const until = performance.now() + SEEK_MS;
+      let step;
+      do step = this.seek.it.next();
+      while (!step.done && performance.now() < until);
+      if (!step.done) return;
+      this.seek.found = step.value;
+      if (step.value) return; // 请人上岛也要算一阵：留到下一帧，不和找房子挤在一起
+    }
+    const found = this.seek.found;
     this.seek = null;
-    if (!step.value || [...this.visitors.ids()].includes(id)) return; // 算的这几帧里，他刚好坐船来做客了
+    if (!found || [...this.visitors.ids()].includes(id)) return; // 算的这几帧里，他刚好坐船来做客了
     this.arriveList = null;
     this.arriveTimer = ARRIVE_DELAY;
     this.addResident(id, null, true);
@@ -1018,6 +1031,7 @@ export class Game {
   }
 
   pushUndo(snap = this.world.serialize()) {
+    this.ui.dropUndoToast();
     this.undoStack.push(snap);
     if (this.undoStack.length > 120) this.undoStack.shift();
     this.redoStack.length = 0;
@@ -1025,6 +1039,7 @@ export class Game {
 
   undo() {
     if (!this.undoStack.length) return;
+    this.ui.dropUndoToast();
     this.endStroke();
     this.clearSelection();
     this.dropAim();
@@ -1154,7 +1169,12 @@ export class Game {
   hoverText(h) {
     if (!h.valid) return h.reason;
     // 写出颜色的名字：有的颜色光看不好分（红绿色弱的玩家更是）
-    if (h.kind === 'paint') return h.brush === 'wall' && this.world.cell(h.x, h.z).s.length > 1 ? `${nameOf(h.type)} · ${t('hint.floor', h.level + 1)}` : nameOf(h.type);
+    if (h.kind === 'paint') {
+      const c = this.world.cell(h.x, h.z);
+      const now = h.brush === 'roof' ? this.world.roofOf(c) : c.s[h.level].c;
+      const text = `${nameOf(h.type)} · ${t('hint.paintNow', nameOf(h.brush + now))}`;
+      return h.brush === 'wall' && c.s.length > 1 ? `${text} · ${t('hint.floor', h.level + 1)}` : text;
+    }
     if (h.type === 'balcony') return `${t('hint.facing', h.dir)} · ${t('hint.floor', h.level + 1)}`;
     if (h.kind === 'place' && h.rot) return t('hint.facing', h.dir);
     if (h.kind === 'place' && h.level >= 1) return t('hint.floor', h.level + 1);
@@ -1204,8 +1224,8 @@ export class Game {
       this.refreshHover();
     }
     if (h.kind === 'place') this.visitors.onBuilt(h.type);
-    // 手机上没有撤销键（给画面腾地方）：拆错了就在提示里反悔
-    else if (h.kind !== 'paint' && this.touch && this.ui.dock) this.ui.toast(t('toast.removed'), 4, { label: t('act.undo'), run: () => this.undo(), once: true });
+    // 手机上没有撤销键（给画面腾地方），竖着横着都一样：拆错了就在提示里反悔
+    else if (h.kind !== 'paint' && this.touch && this.ui.phone.matches) this.ui.toast(t('toast.removed'), 4, { label: t('act.undo'), run: () => this.undo(), once: true, undo: true });
     return true;
   }
 
@@ -1482,6 +1502,7 @@ export class Game {
 
   handleWishChanges() {
     let chimes = 0;
+    let asks = 0;
     this.results.forEach((r, i) => {
       const before = this.tiers[r.id] || 0;
       const res = this.residents[i];
@@ -1492,7 +1513,8 @@ export class Game {
         if (r.home) setTimeout(() => this.view.cheer(r.home.x, r.home.z, r.home.level), delay - 80);
         res.say(r.text, 6.5);
         this.ui.celebrate(r.id);
-        this.ui.toast(t('toast.tier', res.def.name, t('tier', r.tier)));
+        // 头一次住下来是好事，不报那个听着勉强的评价
+        this.ui.toast(!before && r.tier === 1 ? t('toast.housed', res.def.name) : t('toast.tier', res.def.name, t('tier', r.tier)));
       } else if (r.tier < before) {
         if (!chimes) setTimeout(() => this.audio.sigh(), 300);
         res.say(r.text, 5.5);
@@ -1503,6 +1525,10 @@ export class Game {
         res.say(r.bonus.doneSay, 6.5);
         this.ui.celebrate(r.id);
         this.ui.toast(t('toast.bonusDone', res.def.name));
+      } else if (!r.tier && !before && r.lead && !this.leads[r.id] && asks++ < 2) {
+        // 刚盖出一处他能考虑的房子，只是还差点什么：让他说出来，不然新手盖完第一间房什么反应都没有
+        res.say(r.text, 6.5);
+        this.ui.celebrate(r.id);
       }
     });
   }
@@ -1552,7 +1578,7 @@ export class Game {
         if (on) near.push(r.id);
         if (!on && !this.settings.tags) continue;
         const p = this.view.project(this.view.cellCenter(h.x, h.z, h.level * H + H * 0.55));
-        const tag = { id: r.id, x: p.x, y: p.y, near: on, level: h.level };
+        const tag = { id: r.id, x: p.x, y: p.y, near: on, level: h.level, paint: on ? this.paintOf(h) : '' };
         list.push(tag);
         const k = `${h.x},${h.z}`;
         if (!stacks.has(k)) stacks.set(k, []);
@@ -1574,6 +1600,15 @@ export class Game {
       this.peekKey = key;
       this.ui.setPeek(near, this.touch && !this.tool);
     }
+  }
+
+  // 这一户的房子现在是什么颜色："红顶 · 白墙"。光看不好分颜色的玩家靠它；不能粉刷的地方返回空
+  paintOf(h) {
+    const c = this.world.cell(h.x, h.z);
+    const room = c && c.s[h.level];
+    if (!room || room.t !== 'room') return '';
+    const roof = this.world.roofOf(c);
+    return [roof >= 0 ? nameOf(`roof${roof}`) : '', nameOf(`wall${room.c}`)].filter(Boolean).join(' · ');
   }
 
   // 触屏上没选工具时点一座房子：亮出住在里面的人，过几秒自己收起
@@ -1998,7 +2033,10 @@ export class Game {
       this.ui.setClock(this.t, this.view.isDay);
       this.ui.setChrome(`#${this.view.scene.background.getHexString()}`);
     }
-    // 镜头在动的时候，鼠标没动也要更新落点
-    if (!this.touch && this.mouse && this.mouse.inside && this.tool && !this.drag && Math.abs(this.view.az - this.view.azGoal) > 0.002) this.refreshHover();
+    // 镜头在动的时候，鼠标没动也要更新落点。减弱动态效果时镜头一帧就转到位，所以还要和上一帧的角度比
+    const { az, azGoal } = this.view;
+    const turning = Math.abs(az - azGoal) > 0.002 || Math.abs(az - (this.lastAz ?? az)) > 0.01;
+    this.lastAz = az;
+    if (turning && !this.touch && this.mouse && this.mouse.inside && this.tool && !this.drag) this.refreshHover();
   }
 }

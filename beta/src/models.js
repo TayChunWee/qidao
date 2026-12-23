@@ -176,6 +176,7 @@ export const mats = {
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
+    vertexColors: true, // 只用来让光束由近到远变淡（见 beamGeo）
   }),
   // 下雨时草地上的水洼：平时看不见，雨下一阵子才慢慢显出来
   puddle: new THREE.MeshStandardMaterial({ color: '#86b4c6', roughness: 0.12, metalness: 0, transparent: true, opacity: 0, depthWrite: false }),
@@ -199,6 +200,8 @@ beamGeo.setAttribute(
   'position',
   new THREE.Float32BufferAttribute([0, 0, 0.03, 3.2, 0, 0.5, 3.2, 0, -0.5, 0, 0, -0.03, -3.2, 0, -0.5, -3.2, 0, 0.5], 3),
 );
+// 第四个数是不透明度：灯那一头最亮，到远端淡到没有，不会像纸片一样一刀切齐
+beamGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1.6, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1.6, 1, 1, 1, 0, 1, 1, 1, 0], 4));
 
 // 现在岛上是什么光景，零件照着它画。由 view.js 在换季、换画质时改：
 // season 0 春 1 夏 2 秋 3 冬；snow 积雪有多厚（0 没有，1-3 越来越厚）；detail 画得多细（0 低 1 中 2 高）

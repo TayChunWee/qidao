@@ -8,7 +8,7 @@
 // 住得满意的居民过一阵会冒出一个"新想法"（想离某样东西或某个人近一点），实现了繁荣度再加 1。
 import { SIZE, DIRS, PAINTS, ROOF_DEFAULT, WALL_DEFAULT } from './config.js';
 import { PATHS } from './world.js';
-import { t } from './i18n.js';
+import { t, inVoice } from './i18n.js';
 
 export const FIRST_RESIDENTS = ['tang', 'mo'];
 
@@ -995,8 +995,11 @@ export const ARCHETYPES = {
     recipe: (x, z) => [[['room', x, z]], ...around(x, z, (cx, cz) => [['room', x, z], ['clock', cx, cz]])],
   },
 };
+// 几位老人：同一句通用的话，有的语言要换成老人的口气（文字表里键名带 @old、@gran 的那几句）
+const VOICES = { mo: 'old', song: 'old', shu: 'old', yubo: 'old', lan: 'old', deng: 'old', wan: 'old', zhong: 'old', jing: 'gran' };
 for (const [id, a] of Object.entries(ARCHETYPES)) {
   a.id = id;
+  a.voice = VOICES[id] || '';
   if (!a.needs) a.needs = [];
   for (const k of ['name', 'wish', 'ask', 'almost', 'happy', 'title', 'bio']) {
     Object.defineProperty(a, k, { get: () => t(`res.${id}.${k}`), enumerable: true });
@@ -1131,11 +1134,12 @@ const KEEP_SCORE = 1e5;
 const STAY_SCORE = 10; // 同等条件下不搬家
 
 // 一位居民在岛上所有"必须条件都满足"的住处，以及差一点的那些。
-// score 只算愿望本身；新想法、保持现状这些加分在分房的时候再加
-function candidates(w, spec) {
+// score 只算愿望本身；新想法、保持现状这些加分在分房的时候再加。skip：这些住处不看
+function candidates(w, spec, skip = null) {
   const ok = new Map();
   let partial = null;
   HOMES[spec.home](w, (h) => {
+    if (skip && skip.has(keyOf(h))) return;
     const failMust = spec.must.filter((c) => !c.test(w, h));
     if (failMust.length) {
       if (!partial || failMust.length < partial.length) partial = failMust;
@@ -1203,21 +1207,29 @@ function assign(cost) {
   return out;
 }
 
-function describe(w, spec, pick, cand) {
-  const out = { id: spec.id, tier: 0, home: null, key: null, spot: null, bonus: null };
+// taken：已经有人住的住处。lead：岛上有没有他能考虑的空房子（不论还差什么）
+function describe(w, spec, pick, cand, taken) {
+  const out = { id: spec.id, tier: 0, home: null, key: null, spot: null, bonus: null, lead: false };
   if (!pick) {
+    // 还差什么，只看空着的房子：拿别人住着的房子来说，玩家照着做了也没用
+    const free = cand.ok.size ? null : candidates(w, spec, taken).partial;
     if (cand.ok.size) {
       out.need = [t('need.taken')];
       out.text = t('say.taken');
+    } else if (free) {
+      out.lead = true;
+      out.need = free.map((c) => c.need);
+      out.text = free[0].say;
     } else if (cand.partial) {
-      out.need = cand.partial.map((c) => c.need);
-      out.text = cand.partial[0].say;
+      out.need = [t('need.more'), ...cand.partial.map((c) => c.need)];
+      out.text = spec.ask;
     } else {
       out.need = [t(`home.${spec.home}`)];
       out.text = spec.ask;
     }
     return out;
   }
+  out.lead = true;
   out.tier = pick.tier;
   out.home = pick.h;
   out.key = pick.k;
@@ -1308,13 +1320,15 @@ export function evaluateAll(w, roster) {
       tried.push(next);
     }
   }
-  const results = roster.map((r, i) => describe(w, r.spec, cands[i].ok.get(at[i]) || null, cands[i]));
+  const taken = new Set(at.filter(Boolean));
+  // 各人用各人的口气说（目前只有日文分）
+  const results = roster.map((r, i) => inVoice(r.spec.voice, () => describe(w, r.spec, cands[i].ok.get(at[i]) || null, cands[i], taken)));
   // 新想法有没有实现，要等所有人都分好住处才知道
   const homes = new Map();
   for (const r of results) if (r.home) homes.set(r.id, r.home);
   results.forEach((res, i) => {
     const b = roster[i].bonus;
-    if (b) res.bonus = { ...bonusInfo(b), done: !!res.home && bonusMet(w, b, res.home, homes) };
+    if (b) res.bonus = { ...inVoice(roster[i].spec.voice, () => bonusInfo(b)), done: !!res.home && bonusMet(w, b, res.home, homes) };
   });
   return results;
 }
@@ -1333,14 +1347,15 @@ function applyOps(w, ops) {
 // 所以写成一段一段的：每试完一格停一下，由 game.js 分在好几帧里跑完。最后返回 true 或 false
 export function* seekHousing(w, roster, results, spec) {
   const trialRoster = [...roster, { spec, homeKey: null, bonus: null }];
-  const fits = (world) => {
+  const fits = function* (world) {
     // 先只看新居民自己有没有合适的住处，没有就不必给全岛重新分房
     if (!candidates(world, spec).ok.size) return false;
+    yield; // 给全岛重新分一次房是最费时间的一步，单独占一段
     const res = evaluateAll(world, trialRoster);
     if (res[res.length - 1].tier < 1) return false;
     return results.every((r, i) => res[i].tier >= r.tier);
   };
-  if (fits(w)) return true;
+  if (yield* fits(w)) return true;
   for (let z = 0; z < SIZE; z++) {
     for (let x = 0; x < SIZE; x++) {
       const c = w.cell(x, z);
@@ -1350,7 +1365,7 @@ export function* seekHousing(w, roster, results, spec) {
         const [t0, x0, z0, o0] = ops[0];
         if (!w.check(t0, x0, z0, o0 || {}).ok) continue; // 第一步就放不下，不用再试
         const trial = w.clone();
-        if (applyOps(trial, ops) && fits(trial)) return true;
+        if (applyOps(trial, ops) && (yield* fits(trial))) return true;
       }
     }
   }
