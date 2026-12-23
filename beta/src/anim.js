@@ -20,6 +20,11 @@ export class Anim {
     return t;
   }
 
+  // 这个对象身上还有没有在跑（或等着跑）的补间
+  has(obj) {
+    return this.list.some((t) => t.obj === obj && !t.dead);
+  }
+
   cancel(obj) {
     for (const t of this.list) if (t.obj === obj) t.dead = true;
   }

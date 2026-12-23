@@ -12,8 +12,9 @@ const ICON = {
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
   redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
   remove: svg('<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>'),
-  camLeft: svg('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'),
-  camRight: svg('<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>'),
+  // 转镜头：一座小房子，底下一道绕着它转的箭头（不能画成单独的圆箭头，会被当成撤销和重做）
+  camLeft: svg('<path d="m7.8 8.6 4.2-3.6 4.2 3.6v5H7.8z"/><path d="M20.5 12.5c0 3.4-3.8 6.2-8.5 6.2-3.9 0-7.2-1.9-8.2-4.5"/><path d="m2.6 17.4.9-3.7 3.7 1"/>'),
+  camRight: svg('<path d="m7.8 8.6 4.2-3.6 4.2 3.6v5H7.8z"/><path d="M3.5 12.5c0 3.4 3.8 6.2 8.5 6.2 3.9 0 7.2-1.9 8.2-4.5"/><path d="m21.4 17.4-.9-3.7-3.7 1"/>'),
   settings: svg('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
   album: svg('<path d="M5.5 4h10.5a2.5 2.5 0 0 1 2.5 2.5V20H8a2.5 2.5 0 0 1-2.5-2.5z"/><path d="M5.5 17.5A2.5 2.5 0 0 1 8 15h10.5"/><circle cx="12" cy="8.2" r="1.7"/><path d="M9.4 12.4a2.7 2.7 0 0 1 5.2 0"/>'),
   tags: svg('<path d="M3.5 11.5 12 4.5l8.5 7"/><path d="M6 9.8V19.5h12V9.8"/><circle cx="12" cy="13" r="1.9"/><path d="M8.8 19.5a3.2 3.2 0 0 1 6.4 0"/>'),
@@ -39,13 +40,16 @@ const ICON = {
 };
 
 const $ = (s) => document.querySelector(s);
+// 会盖住小岛的面板和弹窗：开着的时候，键盘快捷键不管小岛
+const DIALOGS = ['#settings', '#feedback', '#credits', '#backup', '#faq', '#reset-ask', '#album'];
 // 界面的明暗。每一项：样式变量、白天的颜色、夜里的颜色、是不是"字"；写成 rgb 的三个数，中间的过渡现算。
 // 名字以 -rgb 结尾的只给三个数（样式里配上各自的透明度用），--edge 另带透明度。
 // 底色在整段时间里慢慢变；字要从深色翻成浅色，翻到一半时和底色最接近、最难认，
 // 所以字只在底色变到一半的那一小段里很快翻过去
 const THEME = [
   ['--ink', [90, 74, 64], [240, 231, 219], true],
-  ['--ink-soft', [141, 123, 110], [176, 168, 170], true],
+  ['--ink-soft', [116, 100, 90], [190, 182, 184], true],
+  ['--accent-ink', [178, 76, 52], [243, 155, 134], true],
   ['--tint-rgb', [120, 90, 60], [255, 238, 220], true],
   ['--good', [79, 138, 66], [163, 214, 146], true],
   ['--warn', [185, 84, 63], [244, 164, 146], true],
@@ -139,6 +143,8 @@ export class UI {
     for (const [id, el] of this.tabEls) el.querySelector('span').textContent = t(`tab.${id}`);
     this.tabTip.innerHTML = t('tab.tip');
     for (const [id, name] of this.toolNames) this.toolEls.get(id).querySelector('.name').textContent = name();
+    // 还没解锁的模块写小岛到几级解锁，和图鉴里的写法一样
+    for (const m of MODULES) this.toolEls.get(m.id).querySelector('.need em').textContent = t('al.lv', unlockLevel(m.id) + 1);
     this.resetBtn.textContent = t('set.reset');
 
     const track = $('#track');
@@ -246,10 +252,10 @@ export class UI {
       b.className = 'tool';
       b.innerHTML =
         `<span class="key">${m.key}</span><img alt="" draggable="false"><span class="name"></span>` +
-        `<span class="need">${ICON.lock}<em>${LEVELS[unlockLevel(m.id)].need}</em></span>`;
+        `<span class="need">${ICON.lock}<em></em></span>`;
       b.addEventListener('click', () => this.h.selectTool(m.id));
       const name = () => nameOf(m.id);
-      this.bindTip(b, name, () => (this.unlocked.has(m.id) ? descOf(m.id) : t('tool.locked', LEVELS[unlockLevel(m.id)].need)));
+      this.bindTip(b, name, () => (this.unlocked.has(m.id) ? descOf(m.id) : t('tool.locked', unlockLevel(m.id) + 1, LEVELS[unlockLevel(m.id)].need)));
       bar.appendChild(b);
       this.toolEls.set(m.id, b);
       this.toolNames.set(m.id, name);
@@ -329,6 +335,27 @@ export class UI {
     if (!this.touch) return;
     clearTimeout(this.tipTimer);
     this.tooltip.classList.remove('show');
+  }
+
+  // 有没有面板或弹窗开着
+  dialogOpen() {
+    return DIALOGS.some((id) => !$(id).hidden);
+  }
+
+  closeDialogs() {
+    $('#settings').hidden = true;
+    $('#scrim').click();
+  }
+
+  // 玩家是不是正用键盘在按钮之间走（鼠标点过的按钮也有焦点，但那不算）
+  keyFocus() {
+    const el = document.activeElement;
+    if (!el || el === document.body) return false;
+    try {
+      return el.matches(':focus-visible');
+    } catch (e) {
+      return false; // 老浏览器不认识这个写法
+    }
   }
 
   setThumbs(map) {
@@ -578,7 +605,7 @@ export class UI {
     $('#cam-right').addEventListener('click', () => this.h.rotateCam(1));
     $('#btn-help').addEventListener('click', () => {
       this.h.clickSound();
-      this.showTutorial();
+      this.showTutorial(this.tutDone); // 第一次看到一半又点了“?”：从头看，看完照样记下来
     });
     const panel = $('#settings');
     $('#btn-settings').addEventListener('click', () => {
@@ -1434,11 +1461,13 @@ export class UI {
     if (this.hint.textContent !== text) {
       this.hint.textContent = text;
       this.hintW = this.hint.offsetWidth;
+      this.hintTop = $('#toolbar-wrap').getBoundingClientRect().top;
     }
     this.hint.classList.toggle('bad', !!bad);
     this.hint.classList.add('show');
     const px = Math.max(8, Math.min(x + 18, window.innerWidth - this.hintW - 8));
-    const py = Math.min(y + 20, window.innerHeight - 34);
+    // 快碰到底下的工具栏和分页了：翻到光标上方，免得被挡住
+    const py = y + 46 > this.hintTop ? y - 38 : y + 20;
     this.hint.style.transform = `translate(${px}px, ${py}px)`;
   }
 
@@ -1485,7 +1514,9 @@ export class UI {
     });
     $('#fb-cancel').addEventListener('click', close);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // 不再往下传，免得顺带把后面小岛上选中的工具也放下
+      close();
     });
     text.addEventListener('input', () => this.setFeedbackMsg(''));
     send.addEventListener('click', async () => {
@@ -1639,7 +1670,9 @@ export class UI {
     });
     $('#bk-close').addEventListener('click', close);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // 不再往下传，免得顺带把后面小岛上选中的工具也放下
+      close();
     });
   }
 
@@ -1660,7 +1693,9 @@ export class UI {
     });
     $('#faq-close').addEventListener('click', close);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // 不再往下传，免得顺带把后面小岛上选中的工具也放下
+      close();
     });
   }
 
@@ -1717,7 +1752,9 @@ export class UI {
       this.h.reset();
     });
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // 不再往下传，免得顺带把后面小岛上选中的工具也放下
+      close();
     });
   }
 
@@ -1736,7 +1773,9 @@ export class UI {
     });
     $('#cr-close').addEventListener('click', close);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // 不再往下传，免得顺带把后面小岛上选中的工具也放下
+      close();
     });
   }
 
@@ -1749,12 +1788,41 @@ export class UI {
     $('#cr-ver').textContent = t('cr.version', VERSION);
   }
 
-  // action：提示条上带一颗按钮（{ label, run }），这时提示条才点得到。
+  // 一直留在画面上方、要玩家自己关掉的通知：只用来说和存档有关的大事。action：带一颗按钮（{ label, run }）
+  notice(text, action = null) {
+    let el = $('#notice');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'notice';
+      el.setAttribute('role', 'alert');
+      $('#ui').appendChild(el);
+    }
+    el.textContent = '';
+    const p = document.createElement('p');
+    p.textContent = text;
+    el.appendChild(p);
+    const add = (cls, label, run) => {
+      const b = document.createElement('button');
+      b.className = cls;
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        el.hidden = true;
+        if (run) run();
+      });
+      el.appendChild(b);
+    };
+    if (action) add('go', action.label, action.run);
+    add('', t('cr.close'));
+    el.hidden = false;
+  }
+
+  // action：提示条上带一颗按钮（{ label, run }），这时提示条才点得到。once：过期就算了，不用再补一次。
   // 带按钮的那条要是露了没几秒就被别的提示顶掉（比如正好有居民的评价变了），等顶它的那条收起来以后再露一次，只补这一次
   toast(text, seconds = 1.8, action = null) {
     const el = this.toastEl;
     const k = this.toastKeep;
-    if (action) {
+    if (action && action.once) this.toastKeep = null;
+    else if (action) {
       if (!k || k.text !== text) this.toastKeep = { text, seconds, action, at: performance.now(), back: false, came: false };
     } else if (k && !k.came && el.classList.contains('show') && el.classList.contains('act') && performance.now() - k.at < 6000) {
       k.back = true;
@@ -1792,6 +1860,7 @@ export class UI {
   // from：从第几步开始（老玩家只需要看新加的最后一步）
   showTutorial(onDone, from = 0) {
     const box = $('#tutorial');
+    this.tutDone = onDone;
     // 触屏的说法不一样；其中"居民在哪"那一步只有手机版式才换
     const tutSteps = () => {
       if (!this.touch) return t('tut');
@@ -1802,6 +1871,7 @@ export class UI {
     const done = () => {
       box.hidden = true;
       this.tutRender = null;
+      this.tutDone = null;
       if (onDone) onDone();
     };
     const render = () => {

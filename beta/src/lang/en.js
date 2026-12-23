@@ -320,7 +320,7 @@ const dict = {
   'tab.ground': 'Ground',
   'tab.paint': 'Paint',
   'tab.tip': '<kbd>Tab</kbd> to switch',
-  'tool.locked': (need) => `Unlocks at prosperity ${need}.`,
+  'tool.locked': (lv, need) => `Unlocks at island level ${lv} (prosperity ${need}).`,
   'act.move': 'Move',
   'act.move.desc': 'Hold and drag to box off an area, then drag the box or press R to rotate it and see how it would look. Nothing changes until you press Enter or click Confirm. Esc cancels.',
   'act.remove': 'Remove',
@@ -332,10 +332,10 @@ const dict = {
 
   // ---------- tutorial ----------
   tut: [
-    ['Place a room', 'Pick a piece from the bar below and click the island to put it down. Pieces come in two pages, "Buildings" and "Ground". Press <kbd>Tab</kbd> to switch. Hold and drag to lay paths, gardens and trees in a row.'],
+    ['Place a room', 'Pick a piece from the bar below and click the island to put it down. Pieces come in three pages, "Buildings", "Ground" and "Paint". Press <kbd>Tab</kbd> to switch. Hold and drag to lay paths, gardens and trees in a row.'],
     ['Turn things around', '<kbd>R</kbd> rotates a piece. <kbd>Q</kbd> <kbd>E</kbd> turn the camera, the wheel zooms, and right-drag pans. <kbd>Z</kbd> undoes. <kbd>M</kbd> lets you box off an area and move or rotate everything in it at once.'],
     ['See what grows', 'Stack rooms, set them side by side, or run a path up to a door. Roofs, walkways and doors appear on their own.'],
-    ['Listen to your residents', "Residents' wishes are listed at the top left. Watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
+    ['Listen to your residents', "Residents' wishes are listed at the top left, with what's still missing underneath. Hover over a card to see it all. Watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
     ['Help the island grow', 'The happier your residents are, the higher the prosperity at the top. With enough of it the island levels up: new pieces unlock, more residents can move in, and the sandbars around it rise into new land.'],
   ],
   'tut.skip': 'Skip',
@@ -399,6 +399,12 @@ const dict = {
   'toast.guestNew': (name) => `${name} is having a great time! Added to the album`,
   'toast.backup': 'Your island is only saved in this browser. Clearing browser data or switching devices would lose it, so it is worth keeping a backup.',
   'toast.backup.go': 'Back up',
+  'save.fail': "This browser isn't letting the game save (storage may be full or turned off). You can keep playing, but closing the page will lose your progress, so export a backup first.",
+  'save.other': 'This island has been played in another tab. This page has stopped saving so it cannot overwrite that progress.',
+  'save.reload': 'Load the latest',
+  'save.broken': "Your last save couldn't be read, so this is a fresh island. The old save hasn't been deleted: a copy is kept in this browser. If you'd like help with it, send feedback from Settings.",
+  'save.stuck': "Your last save couldn't be read, and this browser's storage is full. Your old save hasn't been touched, but nothing will be saved on this page. To keep this new island, export a backup.",
+  'save.newer': "This save was made by a newer version of the game, and this page is too old to read it. Please refresh. Until then nothing will be saved here, and your progress is untouched.",
   'toast.albumFull': 'Album complete: everyone has been to the island!',
   'al.title': 'Album',
   'al.open': 'Click to open the album',
@@ -451,7 +457,8 @@ const dict = {
   'toast.tagsOff': 'Name tags off',
   'toast.arrive': (name) => `New resident: ${name} has come to the island`,
   'toast.idea': (name) => `${name} has a new idea`,
-  'toast.locked': (need, name) => `${name} unlocks at prosperity ${need}`,
+  'toast.locked': (lv, need, name) => `${name} unlocks at island level ${lv} (prosperity ${need})`,
+  'toast.removed': 'Removed',
   'toast.tier': (name, tier) => `${name}: ${tier}`,
   'toast.bonusDone': (name) => `${name}'s new idea came true`,
   'toast.selected': 'Selected. Drag to move it and press R to rotate. Nothing changes until you press Enter or click Confirm',
@@ -547,6 +554,7 @@ const dict = {
   'c.waterFront.need': (r) => `Needs open water within ${tiles(r)} straight out from the balcony`,
   'c.waterFront.say': "That's not water under the balcony. Nowhere to drop a line.",
   'c.minLevel.need': (k) => (k >= 4 ? `Wants to live on floor ${k + 1}` : `Wants to live on floor ${k + 1} or higher`),
+  'c.minLevel.balcony': (k) => `The balcony must be on floor ${k + 1} or higher`,
   'c.minLevel.say': 'A bit higher would be nice.',
   'c.topFloor.need': 'Wants the very top floor',
   'c.topFloor.say': "There's still a floor on top of me. I want the very top.",
@@ -600,7 +608,7 @@ const dict = {
   'c.deadEnd.say': "I'd like the path to stop at my door, not carry on somewhere else.",
   'c.waterSides.need': (n) => `Wants open water on ${n} sides`,
   'c.waterSides.say': "It's too crowded around the house. I'd like more sides facing open water.",
-  's.tang.high': 'A bit higher would be nice. The view really opens up from floor 3.',
+  's.tang.high': 'A bit higher would be nice. The view really opens up from a balcony on floor 3 or above.',
   's.lan.water': "The water's too far. I can't sleep without the sound of waves.",
   's.tie.water': "Smithing takes water. I'd like to be closer to the shore.",
   's.xing.tallest': 'A building nearby is taller than the tower and blocks the stars.',
@@ -631,7 +639,7 @@ const dict = {
   'n.di.fountain.say': "I'd like to play along with the sound of a fountain.",
   'n.deng.lighthouse.need': 'House has to be right next to a lighthouse',
   'n.deng.lighthouse.say': 'I need to live right by the lighthouse, to go up and light it at night.',
-  's.wang.high': 'A bit higher would be nice. The fountain looks best from floor 3 up.',
+  's.wang.high': 'A bit higher would be nice. The fountain looks best from a balcony on floor 3 or above.',
   's.lu.tallest': 'A building nearby is taller than my terrace and blocks the breeze.',
   'n.xin.shop.need': 'Wants the path at the door to lead to a shop',
   'n.xin.shop.say': "I can't reach a shop by path. Is the path broken somewhere?",
@@ -683,17 +691,17 @@ for (const [id, v] of Object.entries(BIO)) ['title', 'bio'].forEach((k, i) => (d
 // 触屏版的新手提示：标题和电脑版一样，提到键盘鼠标的几步换了说法
 // One-handed layout for a phone held upright: faces and camera buttons sit above the bar
 dict['tut.dock'] = [
-  [dict.tut[0][0], 'Pick a piece from the bar below, tap the island to choose a spot, then tap again to put it down. Pieces come in two pages, "Buildings" and "Ground"; swipe the bar to see more. Paths, gardens and trees go down with a single tap.'],
+  [dict.tut[0][0], 'Pick a piece from the bar below, tap the island to choose a spot, then tap again to put it down. Pieces come in three pages, "Buildings", "Ground" and "Paint"; swipe the bar to see more. Paths, gardens and trees go down with a single tap.'],
   [dict.tut[1][0], 'Drag with one finger to move around and pinch to zoom. The two arrows above the bar turn the camera. Use ↻ to rotate a piece before placing it. Move and Remove sit at one end of the bar. If you hold your phone in your left hand, switch to Left in Settings.'],
   dict.tut[2],
-  [dict.tut[3][0], "The faces above the bar are your residents. Tap one and their wish appears at the top of the screen, then tucks itself away after a few seconds. Watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
+  [dict.tut[3][0], "The faces above the bar are your residents. Tap one and their wish, plus what's still missing, appears at the top of the screen, then tucks itself away after a few seconds. Watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
   dict.tut[4],
 ];
 dict['tut.touch'] = [
-  [dict.tut[0][0], 'Pick a piece from the bar below, tap the island to choose a spot, then tap again to put it down. Pieces come in two pages, "Buildings" and "Ground"; swipe the bar to see more. Paths, gardens and trees go down with a single tap.'],
+  [dict.tut[0][0], 'Pick a piece from the bar below, tap the island to choose a spot, then tap again to put it down. Pieces come in three pages, "Buildings", "Ground" and "Paint"; swipe the bar to see more. Paths, gardens and trees go down with a single tap.'],
   [dict.tut[1][0], 'Drag with one finger to move around and pinch to zoom. The two arrows at the top right turn the camera. Use ↻ to rotate a piece before placing it. Move and Remove sit at one end of the bar.'],
   dict.tut[2],
-  [dict.tut[3][0], "The faces at the top are your residents. Tap one to see their wish, and watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
+  [dict.tut[3][0], "The faces at the top are your residents. Tap one to see their wish and what's still missing, and watch their faces before you place something. Once everyone has a home, someone new will arrive. You can't fail here, so take your time."],
   dict.tut[4],
 ];
 

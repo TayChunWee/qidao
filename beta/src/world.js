@@ -347,6 +347,13 @@ export class World {
 
   // 水面上的桥和小屋有没有悬空的：桥要一格接一格连到陆地上，小屋要靠着陆地、码头或连着岸的桥。没有问题返回 null
   adrift() {
+    const bad = this.afloatBad(true)[0];
+    return bad ? t('why.byLand', bad.t) : null;
+  }
+
+  // 悬空的桥和小屋：[{ k: 第几格, t: 种类 }]。first：找到一个就够了
+  afloatBad(first = false) {
+    const out = [];
     const land = (n) => !!n && !n.water && !n.locked;
     const sides = (x, z) => DIRS.map((d) => [x + d.x, z + d.z]);
     const grounded = new Set();
@@ -367,27 +374,31 @@ export class World {
     for (let z = 0; z < SIZE; z++) {
       for (let x = 0; x < SIZE; x++) {
         const c = this.cell(x, z);
-        if (c.g && c.g.t === 'bridge' && !grounded.has(z * SIZE + x)) return t('why.byLand', 'bridge');
+        if (c.g && c.g.t === 'bridge' && !grounded.has(z * SIZE + x)) out.push({ k: z * SIZE + x, t: 'bridge' });
+        if (first && out.length) return out;
         if (!c.s.length || c.s[0].t !== 'stilt') continue;
         const held = sides(x, z).some(([nx, nz]) => {
           const n = this.cell(nx, nz);
           return land(n) || (!!n && !!n.g && (n.g.t === 'dock' || grounded.has(nz * SIZE + nx)));
         });
-        if (!held) return t('why.byLand', 'stilt');
+        if (!held) out.push({ k: z * SIZE + x, t: 'stilt' });
+        if (first && out.length) return out;
       }
     }
-    return null;
+    return out;
   }
 
-  // 拆掉 (x, z) 上的桥或码头以后，会不会有别的桥、小屋悬在水面上
+  // 拆掉 (x, z) 上的桥或码头以后，会不会有别的桥、小屋悬在水面上。
+  // 只看新悬空的：改过的存档里可能本来就有悬着的，不能因为它们，别的桥都拆不掉
   wouldStrand(x, z) {
     const c = this.cell(x, z);
     if (!c || !c.water || !c.g) return false;
+    const before = new Set(this.afloatBad().map((b) => b.k));
     const g = c.g;
     c.g = null;
-    const bad = this.adrift();
+    const bad = this.afloatBad().some((b) => !before.has(b.k));
     c.g = g;
-    return !!bad;
+    return bad;
   }
 
   // ---------- 自动生成规则用到的查询 ----------

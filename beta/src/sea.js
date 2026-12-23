@@ -226,7 +226,7 @@ void main() {
 #endif
   white += net * smoothstep(2.0, 0.6, dd) * smoothstep(0.0, 0.12, d) * 0.22 * uGlow;
   // 远处的浪尖：一小段一小段略弯的亮线，忽明忽暗，顺着风慢慢漂
-  white += crests(vec2(vW.x - uDrift, vW.y)) * smoothstep(1.0, 2.6, d) * 0.6 * uGlow;
+  white += crests(vec2(vW.x - uDrift, vW.y)) * smoothstep(1.0, 2.6, d) * 0.36 * uGlow;
 #endif
 #if DETAIL > 1
   // 零星的闪光

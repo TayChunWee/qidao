@@ -9,6 +9,7 @@ const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy';
 const MAX_CODE = 120000; // 再长的文字不去解：正常的存档只有几千个字符
 const MAX_TEXT = 400000;
 const MAX_CELLS = 10000;
+const MAX_TAIL = 80; // 存档末尾最多去掉多少个粘上来的字符
 
 const bad = () => {
   throw new Error('bad');
@@ -105,7 +106,7 @@ export function encodeSave(save) {
     }
   }
   flush();
-  const json = JSON.stringify({ v: save.v, w: cells, l: save.level, t: Math.round(save.t * 1000) / 1000, y: save.day || 0, r: save.roster, d: save.done ? 1 : 0 });
+  const json = JSON.stringify({ v: save.v, w: cells, l: save.level, t: Math.round(save.t * 1000) / 1000, y: save.day || 0, r: save.roster, d: save.done ? 1 : 0, g: save.guests });
   const ascii = json.replace(/[\u0080-￿]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
   const body = compress(ascii);
   return HEAD + body + checksum(body);
@@ -119,7 +120,10 @@ export function decodeSave(text) {
   const find = (s) => s.match(/QD1[0-9A-Za-z]{8,}/g) || [];
   // 聊天软件里长文字会被折行，所以先把空白都去掉再找；找不到对得上校验的，再按原样找一次
   const tries = [...find(raw.replace(/[\s​-‍﻿]/g, '')), ...find(raw)];
-  const code = tries.find((s) => checksum(s.slice(3, -3)) === s.slice(-3));
+  const sound = (s) => s.length > 11 && checksum(s.slice(3, -3)) === s.slice(-3);
+  let code = tries.find(sound);
+  // 还是对不上：可能是存档后面另起一行写了英文，去掉空白以后粘在了末尾。从末尾一个字一个字去掉再试
+  for (let cut = 1; !code && cut <= MAX_TAIL; cut++) code = tries.map((s) => s.slice(0, -cut)).find(sound);
   if (!code) bad();
   const data = JSON.parse(expand(code.slice(3, -3)));
   if (!data || !Array.isArray(data.w)) bad();
@@ -132,5 +136,5 @@ export function decodeSave(text) {
     } else cells.push(c);
     if (cells.length > MAX_CELLS) bad();
   }
-  return { v: data.v, world: JSON.stringify(cells), level: data.l, t: data.t, day: data.y, roster: data.r, done: !!data.d };
+  return { v: data.v, world: JSON.stringify(cells), level: data.l, t: data.t, day: data.y, roster: data.r, done: !!data.d, guests: data.g };
 }

@@ -149,10 +149,11 @@ export const cond = {
       return t('c.waterFront.say');
     },
   }),
-  minLevel: (k, sayKey = 'c.minLevel.say') => ({
+  // needKey：住阳台的人要说清是"阳台装在几层"，光把楼盖高没有用
+  minLevel: (k, sayKey = 'c.minLevel.say', needKey = 'c.minLevel.need') => ({
     test: (w, h) => h.level >= k,
     get need() {
-      return t('c.minLevel.need', k);
+      return t(needKey, k);
     },
     get say() {
       return t(sayKey);
@@ -573,7 +574,7 @@ export const ARCHETYPES = {
     tall: true,
     perchAt: [0.44, 0.66],
     must: [cond.facing(3)],
-    want: [cond.openView(3), cond.minLevel(2, 's.tang.high')],
+    want: [cond.openView(3), cond.minLevel(2, 's.tang.high', 'c.minLevel.balcony')],
     dream: cond.shop(2),
     recipe: balconyRecipe(3),
   },
@@ -955,7 +956,7 @@ export const ARCHETYPES = {
     perchAt: [0.2, 0.45],
     needs: ['fountain', 'lamp'],
     must: [cond.faces('fountain', 3, 'n.wang.fountain')],
-    want: [cond.minLevel(2, 's.wang.high'), cond.lamp(2)],
+    want: [cond.minLevel(2, 's.wang.high', 'c.minLevel.balcony'), cond.lamp(2)],
     dream: cond.near('clock', 4),
     recipe: (x, z) =>
       [0, 1, 2, 3].map((d) => [
@@ -1124,9 +1125,14 @@ export function makeBonus(w, roster, results, i, unlocked) {
 const TIER_SCORE = [0, 1000, 1400, 1600];
 const BONUS_SCORE = 60;
 
-// 一位居民在岛上所有"必须条件都满足"的住处，以及差一点的那些
-// bonus、homes：这位居民的新想法，以及其他人现在住在哪（用来让他优先挑能实现新想法的住处）
-function candidates(w, spec, bonus, homes) {
+// 住着的地方不会因为别人搬来而变差：能让他保持现在这一档（或更好）的住处都加上这个分。
+// 要压得过全岛其他人的得分加起来（每人最多一千七百左右），才能保证宁可新来的人先等着，也不把已经满意的人挤走
+const KEEP_SCORE = 1e5;
+const STAY_SCORE = 10; // 同等条件下不搬家
+
+// 一位居民在岛上所有"必须条件都满足"的住处，以及差一点的那些。
+// score 只算愿望本身；新想法、保持现状这些加分在分房的时候再加
+function candidates(w, spec) {
   const ok = new Map();
   let partial = null;
   HOMES[spec.home](w, (h) => {
@@ -1138,8 +1144,7 @@ function candidates(w, spec, bonus, homes) {
     const failWant = spec.want.filter((c) => !c.test(w, h));
     let tier = failWant.length ? 1 : 2;
     if (tier === 2 && spec.dream.test(w, h)) tier = 3;
-    let score = TIER_SCORE[tier] + (spec.want.length - failWant.length) * 20 + h.level;
-    if (bonus && bonusMet(w, bonus, h, homes)) score += BONUS_SCORE;
+    const score = TIER_SCORE[tier] + (spec.want.length - failWant.length) * 20 + h.level;
     const k = keyOf(h);
     const cur = ok.get(k);
     if (!cur || score > cur.score) ok.set(k, { h, k, tier, score, failWant });
@@ -1221,7 +1226,7 @@ function describe(w, spec, pick, cand) {
     out.need = pick.failWant.map((c) => c.need);
     out.text = pick.failWant[0].say;
   } else if (pick.tier === 2) {
-    out.need = [t('need.almost')];
+    out.need = [spec.almost]; // 这句话里藏着还差什么的线索，写在卡片上，不只在气泡里闪几秒
     out.text = spec.almost;
   } else {
     out.need = [t('need.happy')];
@@ -1230,18 +1235,17 @@ function describe(w, spec, pick, cand) {
   return out;
 }
 
+// "想住得离某人近（远）"的新想法要看那个人住哪儿，而他也可能跟着搬。所以分完一次以后照新的住处再分，
+// 直到没人再动；万一几种分法来回打转，就取其中最好的一种。最多试这么多次
+const SETTLE_MAX = 6;
+const social = (b) => !!b && (b.k === 'friend' || b.k === 'avoid');
+
 // roster：[{ spec, homeKey, bonus }]。homeKey 是居民现在住的地方，同等条件下不搬家。
-// 住处按"全岛居民加起来最满意"来分配，所以给新居民盖的房子不会被老居民抢走。
+// 住处按"全岛居民加起来最满意"来分配，所以给新居民盖的房子不会被老居民抢走；也不会为了让新居民住下，把老居民挤到更差的地方。
 export function evaluateAll(w, roster) {
   const n = roster.length;
   if (!n) return [];
-  const prev = new Map();
-  for (const r of roster) {
-    if (!r.homeKey) continue;
-    const [x, z] = r.homeKey.split(',').map(Number);
-    prev.set(r.spec.id, { x, z });
-  }
-  const cands = roster.map((r) => candidates(w, r.spec, r.bonus, prev));
+  const cands = roster.map((r) => candidates(w, r.spec));
   const keys = [];
   const index = new Map();
   for (const c of cands) {
@@ -1252,20 +1256,59 @@ export function evaluateAll(w, roster) {
       }
     }
   }
+  const spot = (k) => {
+    const [x, z] = k.split(',').map(Number);
+    return { x, z };
+  };
   // 每位居民另有一列"暂时没地方住"，代价比任何真实住处都高
   const BIG = 1e6;
-  const cost = roster.map((r, i) => {
-    const row = new Array(keys.length + n).fill(BIG * 2);
-    for (const [k, c] of cands[i].ok) row[index.get(k)] = BIG - c.score - (k === r.homeKey ? 10 : 0);
-    for (let j = 0; j < n; j++) row[keys.length + j] = BIG;
-    return row;
-  });
-  const picked = assign(cost);
-  const results = roster.map((r, i) => {
-    const j = picked[i];
-    const pick = j >= 0 && j < keys.length ? cands[i].ok.get(keys[j]) : null;
-    return describe(w, r.spec, pick || null, cands[i]);
-  });
+  // at：每位居民现在住在哪（没有就是 null）。返回照这个分出来的新住处
+  const share = (at) => {
+    const homes = new Map();
+    roster.forEach((r, i) => at[i] && homes.set(r.spec.id, spot(at[i])));
+    const cost = roster.map((r, i) => {
+      const now = cands[i].ok.get(at[i]);
+      const row = new Array(keys.length + n).fill(BIG * 2);
+      for (const [k, c] of cands[i].ok) {
+        let score = c.score;
+        if (now && c.tier >= now.tier) score += KEEP_SCORE;
+        if (k === at[i]) score += STAY_SCORE;
+        if (r.bonus && bonusMet(w, r.bonus, c.h, homes)) score += BONUS_SCORE;
+        row[index.get(k)] = BIG - score;
+      }
+      for (let j = 0; j < n; j++) row[keys.length + j] = BIG;
+      return row;
+    });
+    return assign(cost).map((j) => (j >= 0 && j < keys.length ? keys[j] : null));
+  };
+  // 一种分法到底有多好：各人的满意加上真的实现了的新想法
+  const worth = (at) => {
+    const homes = new Map();
+    roster.forEach((r, i) => at[i] && homes.set(r.spec.id, spot(at[i])));
+    return roster.reduce((sum, r, i) => {
+      const c = cands[i].ok.get(at[i]);
+      return c ? sum + c.score + (r.bonus && bonusMet(w, r.bonus, c.h, homes) ? BONUS_SCORE : 0) : sum;
+    }, 0);
+  };
+  let at = share(roster.map((r) => r.homeKey || null));
+  if (roster.some((r) => social(r.bonus))) {
+    const tried = [at];
+    for (let i = 1; i < SETTLE_MAX; i++) {
+      const next = share(at);
+      if (next.every((k, j) => k === at[j])) break;
+      at = next;
+      const back = tried.findIndex((o) => o.every((k, j) => k === next[j]));
+      if (back >= 0) {
+        // 转回来了：在这一圈里挑最好的，一样好就挑写出来排在前面的，这样从哪一种开始都会停在同一种
+        const loop = tried.slice(back).map((o) => [worth(o), o.join(), o]);
+        loop.sort((p, q) => q[0] - p[0] || (p[1] < q[1] ? -1 : 1));
+        at = loop[0][2];
+        break;
+      }
+      tried.push(next);
+    }
+  }
+  const results = roster.map((r, i) => describe(w, r.spec, cands[i].ok.get(at[i]) || null, cands[i]));
   // 新想法有没有实现，要等所有人都分好住处才知道
   const homes = new Map();
   for (const r of results) if (r.home) homes.set(r.id, r.home);
@@ -1285,22 +1328,24 @@ function applyOps(w, ops) {
   return true;
 }
 
-// 这位居民来了以后，岛上有没有地方让他至少"勉强"住下，同时不把已经住下的人挤走？
-// 先看现成的空房，再在每个空位上试着按模板盖一遍。
-export function canHouse(w, roster, results, spec) {
+// 这位居民来了以后，岛上有没有地方让他至少"勉强"住下，同时谁也不会因此住得更差？
+// 先看现成的空房，再在每个空位上试着按模板盖一遍。整座岛试下来要几十毫秒，
+// 所以写成一段一段的：每试完一格停一下，由 game.js 分在好几帧里跑完。最后返回 true 或 false
+export function* seekHousing(w, roster, results, spec) {
   const trialRoster = [...roster, { spec, homeKey: null, bonus: null }];
   const fits = (world) => {
     // 先只看新居民自己有没有合适的住处，没有就不必给全岛重新分房
-    if (!candidates(world, spec, null, null).ok.size) return false;
+    if (!candidates(world, spec).ok.size) return false;
     const res = evaluateAll(world, trialRoster);
     if (res[res.length - 1].tier < 1) return false;
-    return results.every((r, i) => r.tier < 1 || res[i].tier >= 1);
+    return results.every((r, i) => res[i].tier >= r.tier);
   };
   if (fits(w)) return true;
   for (let z = 0; z < SIZE; z++) {
     for (let x = 0; x < SIZE; x++) {
       const c = w.cell(x, z);
       if (c.water || c.locked) continue;
+      yield;
       for (const ops of spec.recipe(x, z)) {
         const [t0, x0, z0, o0] = ops[0];
         if (!w.check(t0, x0, z0, o0 || {}).ok) continue; // 第一步就放不下，不用再试
@@ -1310,4 +1355,12 @@ export function canHouse(w, roster, results, spec) {
     }
   }
   return false;
+}
+
+// 一口气试完（自动试玩和测试用）
+export function canHouse(w, roster, results, spec) {
+  const it = seekHousing(w, roster, results, spec);
+  let step = it.next();
+  while (!step.done) step = it.next();
+  return step.value;
 }
