@@ -44,15 +44,15 @@ const smooth = (a, b, x) => {
 // 昼夜关键帧：时间、阳光色、阳光强度、天光色、地面反光色、环境光强度、海水色
 const KEYS = [
   [0.0, '#ffc7a0', 1.4, '#f6d8cc', '#b7a48c', 2.2, '#a9a8d2'],
-  [0.07, '#fff0d8', 2.6, '#e2f0fa', '#c9b99a', 1.7, '#8ad0dc'],
-  [0.3, '#fff8ec', 3.0, '#e6f3fb', '#cbbf9f', 1.7, '#84cfdd'],
-  [0.46, '#ffe3b4', 2.8, '#fde8d2', '#c9b494', 1.9, '#8bcbd2'],
+  [0.07, '#fff0d8', 2.25, '#e2f0fa', '#c9b99a', 1.6, '#8ad0dc'],
+  [0.3, '#fff8ec', 2.4, '#e6f3fb', '#cbbf9f', 1.55, '#84cfdd'], // 再亮，沙地和草地就糊成一片白，看不出格子
+  [0.46, '#ffe3b4', 2.45, '#fde8d2', '#c9b494', 1.75, '#8bcbd2'],
   [0.53, '#ffc08c', 2.3, '#ffe2cc', '#c2a48c', 2.7, '#a99bcb'],
   [0.565, '#ff9a7a', 1.0, '#e6bccb', '#9a8496', 2.3, '#8a78b4'],
   [0.59, '#ff7f5e', 0.0, '#9d93c8', '#5f5a80', 1.6, '#56548a'],
   [0.63, '#a9bcff', 0.0, '#6170b0', '#3d4370', 1.1, '#2a3566'],
-  [0.7, '#a9bcff', 0.85, '#5a69a6', '#373d68', 0.9, '#243060'],
-  [0.93, '#a9bcff', 0.85, '#5a69a6', '#373d68', 0.9, '#243060'],
+  [0.7, '#b4c4ff', 1.15, '#6474b2', '#3e4573', 1.05, '#263366'],
+  [0.93, '#b4c4ff', 1.15, '#6474b2', '#3e4573', 1.05, '#263366'],
   [0.975, '#c9b6e8', 0.0, '#a297c8', '#665c80', 1.5, '#6a6398'],
   [1.0, '#ffc7a0', 1.4, '#f6d8cc', '#b7a48c', 2.2, '#a9a8d2'],
 ].map(([t, sun, si, sky, gnd, hi, sea]) => ({
@@ -70,15 +70,61 @@ function ringTexture() {
   c.width = c.height = 128;
   const g = c.getContext('2d');
   g.beginPath();
-  g.roundRect(9, 9, 110, 110, 24);
+  if (g.roundRect) g.roundRect(9, 9, 110, 110, 24);
+  else {
+    // 老一些的浏览器没有 roundRect：自己画圆角
+    g.moveTo(33, 9);
+    g.arcTo(119, 9, 119, 119, 24);
+    g.arcTo(119, 119, 9, 119, 24);
+    g.arcTo(9, 119, 9, 9, 24);
+    g.arcTo(9, 9, 119, 9, 24);
+    g.closePath();
+  }
   g.fillStyle = 'rgba(255,255,255,0.2)';
   g.fill();
-  g.lineWidth = 9;
+  // 白框外面衬一道深色：正午的浅草和沙地上，光一圈白看不清
+  g.lineWidth = 17;
+  g.strokeStyle = 'rgba(74,58,48,0.62)';
+  g.stroke();
+  g.lineWidth = 8;
   g.strokeStyle = 'rgba(255,255,255,0.95)';
   g.stroke();
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+const _m4 = new THREE.Matrix4();
+
+// 把几个几何体（都不带索引）各自摆好位置后并成一个。list：[[几何体, 矩阵]]。有一个不合要求就返回 null，不并
+function mergeGeos(list) {
+  let n = 0;
+  for (const [g] of list) {
+    if (g.index || !g.attributes.normal || !g.attributes.color) return null;
+    n += g.attributes.position.count;
+  }
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3);
+  let at = 0;
+  for (const [g, m] of list) {
+    const e = m.elements;
+    const p = g.attributes.position.array;
+    const q = g.attributes.normal.array;
+    for (let i = 0; i < p.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        pos[at + i + k] = e[k] * p[i] + e[k + 4] * p[i + 1] + e[k + 8] * p[i + 2] + e[k + 12];
+        nor[at + i + k] = e[k] * q[i] + e[k + 4] * q[i + 1] + e[k + 8] * q[i + 2]; // 零件只转不缩放，法线直接转
+      }
+    }
+    col.set(g.attributes.color.array, at);
+    at += p.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
 }
 
 class Particles {
@@ -223,6 +269,8 @@ export class View {
     this.spinners = new Set();
     this.turners = new Set();
     this.hands = new Set(); // 钟楼的指针
+    this.baked = new Map(); // 合并好的格子：第几格 → { meshes, hidden }（见 bake）
+    this.toBake = new Map(); // 等着合并的格子：第几格 → 到什么时候
     this.stale = new Map(); // 换季后等着重画的零件：'格子:零件' → 要画成什么样。每帧画几个，不挤在同一帧里
     this.dayT = 0;
     this.emitters = [];
@@ -257,6 +305,8 @@ export class View {
     this.ghostRot = 0;
     this.ghostShake = 0;
     this.ghostFresh = true;
+    // 虚影的轮廓线：能放是深褐色，不能放是深红色
+    this.ghostLine = new THREE.LineBasicMaterial({ color: '#4a3a30', transparent: true, opacity: 0.75, depthWrite: false });
     this.okColor = new THREE.Color('#f4fff0');
     this.badColor = new THREE.Color('#ff8f7c');
 
@@ -287,6 +337,12 @@ export class View {
     this.pingBox.renderOrder = 3;
     this.scene.add(this.pingBox);
 
+    // 愿望达成时，亮在他家那一层外面的一圈边框
+    this.cheerBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0, depthWrite: false }));
+    this.cheerBox.visible = false;
+    this.cheerBox.renderOrder = 4;
+    this.scene.add(this.cheerBox);
+
     // 圈选框：四条边加一层淡淡的底色。拖动时，圈住的格子连同上面的东西一起跟着走
     this.selMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthWrite: false });
     this.selFillMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.16, depthWrite: false });
@@ -304,6 +360,11 @@ export class View {
     this.selOff = new THREE.Vector3();
     this.selGoal = new THREE.Vector3();
     this.lifted = [];
+
+    // 系统里开了"减弱动态效果"：镜头直接到位，不晃动、不弹跳
+    const calm = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    this.calm = !!calm && calm.matches;
+    if (calm && calm.addEventListener) calm.addEventListener('change', () => (this.calm = calm.matches));
 
     this.hover = null;
     this.resize();
@@ -392,10 +453,11 @@ export class View {
     const f = FRAMES[stage];
     this.frame = f;
     this.targetGoal.set(f.x, 0.7, f.z);
-    this.zoomGoal = f.zoom;
+    // 竖着拿的手机上下都是海、两边正好装下：再凑近一点，格子大些好点
+    this.zoomGoal = f.zoom * (this.w / this.h < 0.75 ? 1.18 : 1);
     if (instant) {
       this.target.copy(this.targetGoal);
-      this.zoom = f.zoom;
+      this.zoom = this.zoomGoal;
     }
     // 阴影只要盖住已经长出来的陆地，外加一圈余量：范围越小，影子越清楚
     let x0 = 1e9;
@@ -530,6 +592,7 @@ export class View {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    if (!w || !h) return; // 嵌在别的网页里被缩没了：等它回来再算，不然镜头会算出坏数，岛就再也看不见了
     this.w = w;
     this.h = h;
     this.renderer.setPixelRatio(this.pixelRatio()); // 缩放网页或换屏幕时，像素比会变
@@ -642,6 +705,7 @@ export class View {
       const on = smooth(0.15 + g * 0.22, 0.35 + g * 0.22, night);
       mats.glow[g].emissiveIntensity = on * 1.5;
     }
+    mats.folk.emissiveIntensity = night * 0.14;
     mats.lamp.emissiveIntensity = 0.15 + night * 2.2;
     mats.lampGlow.opacity = night * 0.5;
     mats.pane.emissiveIntensity = night * 0.55;
@@ -753,11 +817,13 @@ export class View {
           if (cur && cur.sig === sig) {
             if (Math.abs(cur.y - y) > 1e-4) {
               cur.y = y;
+              this.unbake(idx);
               this.moveTo(cur.obj, y);
             }
             this.addEmitter(group, cur.obj, y);
             continue;
           }
+          this.unbake(idx);
           const sk = `${idx}:${d.key}`;
           if (lazy && cur && cur.kind === d.kind) {
             // 只是换个季节的样子：先记下，稍后再换
@@ -798,6 +864,7 @@ export class View {
         }
         for (const [key, rec] of map) {
           if (seen.has(key)) continue;
+          this.unbake(idx);
           map.delete(key);
           this.removePart(rec.obj, mode !== 'init' && mode !== 'instant', mode === 'place');
         }
@@ -819,6 +886,7 @@ export class View {
       const cur = map.get(q.key);
       // 这期间被拆了、换成别的了，或者已经是这个样子了：不用管
       if (!cur || cur.kind !== q.kind || cur.sig === q.sig) continue;
+      this.unbake(q.idx);
       const obj = buildPart(q.kind, q.p);
       obj.position.y = cur.y;
       obj.userData.phase = (q.x * 2.399 + q.z * 3.883) % 6.28;
@@ -832,6 +900,74 @@ export class View {
     }
     // 都换完了：喷泉结没结冰变了，重新数一遍哪里冒烟、哪里喷水
     if (!this.stale.size) this.refreshEmitters();
+  }
+
+  // ---------- 合批 ----------
+  // 一座楼由墙、窗、门、屋顶等许多零件拼成，每个零件都要单独交给显卡画一次，满岛时一帧要交一千多次，最费的就是这个。
+  // 所以一格里的东西停稳以后，把其中不会动的零件按材质并成一两个大网格，原来的藏起来；
+  // 这一格要变样子之前先拆开还原，零件的动画、替换照旧一件件来。拾取用的是另外的隐形盒子，不受影响
+
+  // 还原成一件件的零件，过一会儿没动静了再合
+  unbake(idx) {
+    this.toBake.set(idx, this.time + 1.4);
+    const b = this.baked.get(idx);
+    if (!b) return;
+    this.baked.delete(idx);
+    for (const m of b.hidden) m.visible = true;
+    for (const m of b.meshes) {
+      this.cellGroups[idx].remove(m);
+      m.geometry.dispose();
+    }
+  }
+
+  // 每帧最多合两格，不挤在一起
+  drainBake() {
+    let left = 2;
+    for (const [idx, at] of this.toBake) {
+      if (at > this.time) continue;
+      this.toBake.delete(idx);
+      this.bake(idx);
+      if (--left <= 0) break;
+    }
+  }
+
+  bake(idx) {
+    const lots = new Map(); // 材质 → 要并在一起的零件
+    for (const { obj } of this.parts[idx].values()) {
+      // 会摇的（树）、还在长出来的不并
+      if (obj.userData.sway) continue;
+      if (!obj.visible || this.anim.has(obj)) {
+        this.toBake.set(idx, this.time + 0.7);
+        return;
+      }
+      obj.updateMatrix();
+      for (const m of obj.children) {
+        const u = m.userData;
+        if (!m.isMesh || m.children.length || u.bob || u.spin || u.turn || u.hand || u.fx || u.shared || m.material.transparent) continue;
+        if (!lots.has(m.material)) lots.set(m.material, []);
+        lots.get(m.material).push([obj, m]);
+      }
+    }
+    const meshes = [];
+    const hidden = [];
+    for (const [mat, list] of lots) {
+      if (list.length < 2) continue;
+      const geo = mergeGeos(list.map(([obj, m]) => {
+        m.updateMatrix();
+        return [m.geometry, _m4.multiplyMatrices(obj.matrix, m.matrix).clone()];
+      }));
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = list.some(([, m]) => m.castShadow);
+      mesh.receiveShadow = list.some(([, m]) => m.receiveShadow);
+      this.cellGroups[idx].add(mesh);
+      meshes.push(mesh);
+      for (const [, m] of list) {
+        m.visible = false;
+        hidden.push(m);
+      }
+    }
+    if (meshes.length) this.baked.set(idx, { meshes, hidden });
   }
 
   refreshEmitters() {
@@ -926,7 +1062,7 @@ export class View {
         if (onImpact) onImpact();
       }
       const tau = time - fallT;
-      const e = Math.exp(-8.5 * tau) * Math.cos(21 * tau);
+      const e = this.calm ? 0 : Math.exp(-8.5 * tau) * Math.cos(21 * tau);
       obj.position.y = y0;
       if (k >= 1) obj.scale.set(1, 1, 1);
       else obj.scale.set(1 + 0.2 * e, 1 - 0.34 * e, 1 + 0.2 * e);
@@ -961,6 +1097,7 @@ export class View {
   }
 
   wobble(x, z, amp, delay) {
+    if (this.calm) return;
     if (x < 0 || z < 0 || x >= SIZE || z >= SIZE) return;
     const idx = z * SIZE + x;
     if (!this.parts[idx].size) return;
@@ -1017,13 +1154,34 @@ export class View {
     );
   }
 
+  // 愿望达成：那座房子轻轻弹一下、轮廓亮一圈暖光，再从屋顶冒几点光
+  cheer(x, z, level) {
+    this.wobble(x, z, 0.14, 0);
+    const b = this.cheerBox;
+    this.anim.cancel(b);
+    const y = level * H;
+    b.position.set(x - HALF_SIZE + 0.5, y + H / 2 + 0.02, z - HALF_SIZE + 0.5);
+    b.visible = true;
+    this.anim.add(
+      b,
+      1.1,
+      (k) => {
+        const s = 1 + 0.16 * ease.outBack(Math.min(1, k * 1.6));
+        b.scale.set(0.96 * s, H * s, 0.96 * s);
+        b.material.opacity = 0.95 * (1 - k) ** 1.4;
+      },
+      { onDone: () => (b.visible = false) },
+    );
+    this.sparkle(x, z, y + 0.5);
+  }
+
   sparkle(x, z, y) {
     const cx = x - HALF_SIZE + 0.5;
     const cz = z - HALF_SIZE + 0.5;
     for (let i = 0; i < 18; i++) {
       const a = Math.random() * 6.28;
       const r = 0.2 + Math.random() * 0.5;
-      this.particles.spawn('spark', cx + Math.cos(a) * r, y + Math.random() * 0.3, cz + Math.sin(a) * r, Math.cos(a) * 0.5, 1.2 + Math.random() * 1.3, Math.sin(a) * 0.5, 0.9 + Math.random() * 0.5, 0.04 + Math.random() * 0.03, -0.4);
+      this.particles.spawn('spark', cx + Math.cos(a) * r, y + Math.random() * 0.3, cz + Math.sin(a) * r, Math.cos(a) * 0.5, 1.2 + Math.random() * 1.3, Math.sin(a) * 0.5, 0.9 + Math.random() * 0.5, 0.055 + Math.random() * 0.035, -0.4);
     }
   }
 
@@ -1208,6 +1366,7 @@ export class View {
       this.ghostPos.set(cx, y, cz);
       this.ghostRot = h.type === 'dock' ? DIR_RY[opp(Math.max(0, h.dir))] : h.type === 'stilt' ? DIR_RY[Math.max(0, h.dir)] : h.rot ? DIR_RY[h.dir] : 0;
       mats.ghost.color.copy(h.valid ? this.okColor : this.badColor);
+      this.ghostLine.color.set(h.valid ? '#4a3a30' : '#a8321f');
       this.hl.material.color.set(h.valid ? '#ffffff' : '#ff8a76');
       this.hlPos.set(cx, (h.type === 'balcony' ? 0 : y) + 0.02, cz);
       if (this.ghostFresh) {
@@ -1267,6 +1426,13 @@ export class View {
           c.receiveShadow = false;
         }
       }
+      // 描出轮廓：只取转折够大的棱，细碎的面不画
+      for (const c of [...o.children]) {
+        if (!c.isMesh || !c.geometry.attributes.color) continue;
+        const line = new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry, 40), this.ghostLine);
+        line.renderOrder = 4;
+        c.add(line);
+      }
       o.rotation.y = 0;
       this.ghost.add(o);
     }
@@ -1282,7 +1448,7 @@ export class View {
 
   update(dt) {
     this.time += dt;
-    this.updateCamera(1 - Math.exp(-dt * 9));
+    this.updateCamera(this.calm ? 1 : 1 - Math.exp(-dt * 9));
     this.anim.update(dt);
     this.particles.update(dt);
     // 天气：阴晴慢慢变；雨雪只落在镜头看得到的那一片
@@ -1297,6 +1463,7 @@ export class View {
     if (this.puddles) this.puddles.visible = this.puddle > 0.1;
 
     this.drainStale();
+    this.drainBake();
     for (const o of this.swayers) {
       const ph = o.userData.phase;
       o.rotation.z = Math.sin(this.time * 1.25 + ph) * 0.04;

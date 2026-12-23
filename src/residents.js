@@ -128,6 +128,7 @@ export class Resident {
     this.walkPhase = Math.random() * 6;
     this.homeKey = '';
     this.bubble = null;
+    this.stuck = 0; // 没处落脚时，到什么时候再找
     this.bound = false; // 被叫去某个地方（旅客上船）：到了就站着等，不再自己拿主意
   }
 
@@ -362,9 +363,14 @@ export class Resident {
     }
   }
 
-  // 脚下被盖了东西：跳到最近的空地
+  // 脚下被盖了东西：跳到最近的空地。全岛都盖满了、没处可去的话就先待在原地，过一会儿再找
   relocate(w) {
+    if (this.stuck > performance.now()) return;
     this.placeNear(w, this.x, this.z);
+    if (!walkable(w, this.x, this.z)) {
+      this.stuck = performance.now() + 3000;
+      return;
+    }
     this.state = 'idle';
     this.timer = 1;
     this.scale = 0.4;

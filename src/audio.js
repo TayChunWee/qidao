@@ -264,7 +264,10 @@ export class AudioEngine {
 
   // "下一首"，返回换完之后的放法
   nextTrack() {
-    if (this.ctx) this.trackMode = this.music.skip();
+    if (this.ctx) {
+      this.trackMode = this.music.skip();
+      this.useSynth(this.trackMode === 'synth'); // 之前曲目放不出来、换成了合成音乐的话，关掉它，免得两样一起响
+    }
     return this.trackMode;
   }
 

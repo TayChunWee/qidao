@@ -1,7 +1,7 @@
 // 把逻辑、画面、声音和界面接在一起：工具、输入、撤销、存档、居民到来、愿望变化、小岛升级。
 import { FPS_CHOICES } from './perf.js';
 import { World, SOLIDS, SOLO, GROUNDS, START_CENTER } from './world.js';
-import { evaluateAll, canHouse, eligibleIds, makeBonus, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
+import { evaluateAll, seekHousing, eligibleIds, makeBonus, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
 import { MODULES, TABS, H, DAY_LENGTH, SEASON_DAYS, SIZE, MAX_LEVEL, PAINTS, VERSION, hash } from './config.js';
 import { t, nameOf, descOf, getLang, setLang } from './i18n.js';
 import { LEVELS, MAX_LV, prosperityOf, levelFor, stageFor, unlockedAt, unlockLevel, rewardsOf, expandUnlock } from './progression.js';
@@ -19,6 +19,7 @@ const MAIN_SAVE_KEY = 'qidao-save-v2';
 const BETA = typeof location !== 'undefined' && location.pathname.includes('/beta/');
 const SAVE_KEY = BETA ? 'qidao-save-beta' : MAIN_SAVE_KEY;
 const BETA_MARK = 'qidao-save-beta-init';
+const BROKEN_KEY = `${SAVE_KEY}-broken`; // 读不出来的存档，原文另存在这里
 const SAVE_V = 6; // 4：建筑有了墙色和顶色；5：有了小桥、露台、水上小屋这些新组件，旧版本读不了；6：有了民宿和旅客
 // 换季：新季节头一天开头的这一段（一天的几分之几，约一分钟）里，颜色从上一季一步步变过来
 const TURN = 0.1;
@@ -59,6 +60,7 @@ function cleanLog(raw, level) {
 
 // 玩家贴进来的存档可能是别人给的，也可能被改过：不照单全收，只把认识的内容一样样重新抄一遍，
 // 有一处看不懂就整份不要。返回的是可以直接存进浏览器的存档
+const HOME_KEY = /^\d{1,2},\d{1,2},\d$/; // 住处写成 x,z,第几层
 const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 function cleanSave(raw) {
   const bad = () => {
@@ -98,7 +100,8 @@ function cleanSave(raw) {
     if (b && (b.k === 'friend' || b.k === 'avoid') && own(ARCHETYPES, b.id)) bonus = { k: b.k, id: b.id };
     else if (b && b.k === 'near' && own(MOD, b.type) && Number.isInteger(b.r) && b.r > 0 && b.r < 9) bonus = { k: 'near', type: b.type, r: b.r };
     else if (b && b.k === 'wall' && PAINTS.includes(b.c)) bonus = { k: 'wall', c: b.c };
-    roster.push({ id: r.id, bonus, happy: Number.isFinite(r.happy) && r.happy > 0 ? Math.min(r.happy, 1e6) : 0 });
+    const home = typeof r.home === 'string' && HOME_KEY.test(r.home) ? r.home : null;
+    roster.push({ id: r.id, bonus, home, happy: Number.isFinite(r.happy) && r.happy > 0 ? Math.min(r.happy, 1e6) : 0 });
   }
   const day = Number.isInteger(raw.day) && raw.day > 0 && raw.day < 1e7 ? raw.day : 0;
   const guests = cleanGuests(
@@ -133,6 +136,8 @@ const ARRIVE_DELAY = 8; // 所有人都住下之后，过多少秒来下一位
 const TAG_GAP = 32; // 楼上楼下两个住户标签之间至少隔多远（像素）
 const IDEA_DELAY = 45; // 居民住得满意多少秒之后，会冒出一个新想法
 const IDEA_GAP = 20; // 两个新想法之间至少隔多少秒
+const SEEK_MS = 4; // 找新居民时每帧最多算几毫秒，算不完下一帧接着算
+const TAP_HINTS = 3; // 手机上头几次摆放写出“再点一次放下”，之后不再占地方
 // 把一个矩形和里面的点顺时针转 90°（取整的规矩和 world.rotatePairs 一样，连转四次回到原处）
 const rotateRect = (r, pts, flip) => {
   const w = r.x1 - r.x0 + 1;
@@ -188,6 +193,7 @@ export class Game {
     this.residents = [];
     this.arriveTimer = ARRIVE_DELAY;
     this.arriveList = null; // 正在挨个试的候选居民
+    this.seek = null; // 正在分几帧算的那一位：{ id, ver, it }
     this.arrivalKey = '';
     this.noRoom = false;
     this.worldVer = 0;
@@ -200,9 +206,13 @@ export class Game {
     this.done = false;
 
     // track：背景音乐的放法（'shuffle' 随机轮播、某一首的 id、'synth' 合成音乐）；lang：没选过语言时是 null，跟着浏览器走
-    this.settings = { music: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1 };
+    this.settings = { music: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1, tapHints: 0 };
     try {
-      Object.assign(this.settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+      // 只收认识的项，而且种类要对得上（lang 没选过时是 null）：坏了一项不连累别的
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
+      for (const [k, v] of Object.entries(this.settings)) {
+        if (k in saved && (typeof saved[k] === typeof v || (v === null && typeof saved[k] === 'string'))) this.settings[k] = saved[k];
+      }
     } catch (e) {
       /* 读不到设置就用默认值 */
     }
@@ -324,7 +334,7 @@ export class Game {
       this.world = new World(0);
       this.world.seedStart();
     }
-    const saved = save ? save.roster.filter((r) => ARCHETYPES[r.id]) : [];
+    const saved = save ? save.roster.filter((r) => r && own(ARCHETYPES, r.id)) : [];
     const list = saved.length ? saved : FIRST_RESIDENTS.map((id) => ({ id }));
     list.forEach((r, i) => this.addResident(r.id, FIRST_SPOTS[i], false, r));
     // 存档里如果有和愿望互相打架的新想法，去掉，让这位居民过一会儿换一个
@@ -363,6 +373,11 @@ export class Game {
 
   start() {
     if (this.started) return;
+    // 停在开始画面的时候，别的页面接着玩过了：重新读一次，不拿旧进度去玩
+    if (this.readRaw() !== this.lastRaw) {
+      location.reload();
+      return;
+    }
     this.started = true;
     this.log.runs++;
     if (this.log.last !== today()) {
@@ -380,6 +395,7 @@ export class Game {
     this.refreshAim();
     // 老存档已经玩到后面、从没备份过的：开始一小会儿以后提醒一次
     this.nudgeBackup(25000);
+    if (this.saveTrouble) this.ui.notice(t(this.saveTrouble), this.saveTrouble === 'save.stuck' ? { label: t('toast.backup.go'), run: () => this.ui.openBackup() } : null);
     // 第一次玩看完整的说明；玩过旧版本的只补看"让小岛长大"那一步
     if (!this.settings.tutorialDone || !this.settings.growthTipDone) {
       const from = this.settings.tutorialDone ? -1 : 0;
@@ -395,17 +411,43 @@ export class Game {
     }
   }
 
+  // 浏览器里现在存着的那份存档的原文。浏览器不让读的时候当作没有
+  readRaw() {
+    try {
+      return localStorage.getItem(SAVE_KEY);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // lastRaw：这一页最后一次读到或写下的存档原文。和浏览器里存着的对不上，就是别的页面写过了
+  // saveLock：不再存档（存档来自更新的版本，或者别的页面接手了）；saveTrouble：开始以后要告诉玩家的一句话
   loadSave() {
+    this.lastRaw = null;
+    this.saveLock = false;
+    this.saveTrouble = '';
+    let raw = null;
     try {
       if (BETA && !localStorage.getItem(BETA_MARK)) {
         const main = localStorage.getItem(MAIN_SAVE_KEY);
         if (main && !localStorage.getItem(SAVE_KEY)) localStorage.setItem(SAVE_KEY, main);
         localStorage.setItem(BETA_MARK, '1');
       }
-      const raw = localStorage.getItem(SAVE_KEY);
+    } catch (e) {
+      // 写不进去就不带正式版的进度过来，下面照常读自己的存档
+    }
+    try {
+      raw = localStorage.getItem(SAVE_KEY);
+      this.lastRaw = raw;
       if (!raw) return null;
       const data = JSON.parse(raw);
-      if (!Array.isArray(data.roster)) return null;
+      if (data.v > SAVE_V) {
+        // 浏览器里留着旧版的游戏，存档却是新版存的：读了会丢东西，不读也不写
+        this.saveLock = true;
+        this.saveTrouble = 'save.newer';
+        return null;
+      }
+      if (!Array.isArray(data.roster)) throw new Error('bad');
       const level = Math.min(MAX_LV, Math.max(0, data.level | 0));
       const world = new World(stageFor(level));
       world.load(data.world);
@@ -417,6 +459,17 @@ export class Game {
       if (Number.isInteger(data.day) && data.day >= 0) this.day = data.day;
       return data;
     } catch (e) {
+      // 有存档但读不出来：原文另存一份再开新岛，不能悄悄盖掉
+      if (raw) {
+        this.saveTrouble = 'save.broken';
+        try {
+          localStorage.setItem(BROKEN_KEY, raw);
+        } catch (err) {
+          // 连副本都存不下：宁可这次不存档，也不动原来那份
+          this.saveLock = true;
+          this.saveTrouble = 'save.stuck';
+        }
+      }
       return null;
     }
   }
@@ -429,7 +482,7 @@ export class Game {
       level: this.level,
       t: this.t,
       day: this.day,
-      roster: this.roster.map((r) => ({ id: r.spec.id, bonus: r.bonus, happy: r.happy })),
+      roster: this.roster.map((r) => ({ id: r.spec.id, bonus: r.bonus, happy: r.happy, home: r.homeKey })),
       done: this.done,
       guests: this.visitors.snapshot(),
       log: this.log,
@@ -474,11 +527,30 @@ export class Game {
   }
 
   save() {
+    if (this.saveLock) return;
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.snapshot()));
+      const now = localStorage.getItem(SAVE_KEY);
+      if (now !== null && now !== this.lastRaw) {
+        this.yieldSave();
+        return;
+      }
+      const raw = JSON.stringify(this.snapshot());
+      localStorage.setItem(SAVE_KEY, raw);
+      this.lastRaw = raw;
     } catch (e) {
-      /* 存不了也不影响游玩 */
+      // 浏览器不让存（存满了，或者禁了）：不影响接着玩，但要让玩家知道关掉就没了。只说一次
+      if (this.saveFailed) return;
+      this.saveFailed = true;
+      this.ui.notice(t('save.fail'), { label: t('toast.backup.go'), run: () => this.ui.openBackup() });
     }
+  }
+
+  // 同一座岛在别的页面里开着，而且那边存过了：这一页让开，不再存档，免得用旧进度盖掉新的
+  yieldSave() {
+    if (this.saveLock) return;
+    this.saveLock = true;
+    clearTimeout(this.saveTimer);
+    this.ui.notice(t('save.other'), { label: t('save.reload'), run: () => location.reload() });
   }
 
   // 看一眼贴进来的存档：读得出来就说说里面是什么，读不出来说明原因。不改动任何东西
@@ -613,6 +685,7 @@ export class Game {
     this.unlocked = unlockedAt(0);
     this.arriveTimer = ARRIVE_DELAY;
     this.arriveList = null;
+    this.seek = null;
     this.arrivalKey = '';
     this.noRoom = false;
     this.ideaCooldown = IDEA_GAP;
@@ -689,7 +762,7 @@ export class Game {
     });
   }
 
-  // saved：存档里这位居民的新想法和已经满意了多久
+  // saved：存档里这位居民的新想法、已经满意了多久、住在哪
   addResident(id, start, announce, saved = null) {
     const spec = ARCHETYPES[id];
     let cell = start && walkable(this.world, start.x, start.z) ? start : null;
@@ -699,7 +772,8 @@ export class Game {
       for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) if (walkable(this.world, x, z)) free.push({ x, z });
       cell = free.length ? free[Math.floor(Math.random() * free.length)] : { x: Math.floor(START_CENTER.x), z: Math.floor(START_CENTER.z) };
     }
-    this.roster.push({ spec, homeKey: null, bonus: (saved && saved.bonus) || null, happy: (saved && saved.happy) || 0 });
+    const home = saved && typeof saved.home === 'string' && HOME_KEY.test(saved.home) ? saved.home : null;
+    this.roster.push({ spec, homeKey: home, bonus: (saved && saved.bonus) || null, happy: (saved && saved.happy) || 0 });
     this.residents.push(new Resident(spec, this.view.scene, cell, announce));
     this.ui.addResident(spec, announce);
   }
@@ -715,6 +789,7 @@ export class Game {
       state = 'waiting';
       this.arriveTimer = ARRIVE_DELAY;
       this.arriveList = null;
+      this.seek = null;
       this.noRoom = false;
     } else {
       // 上次没找到合适的空地时，等岛上有了变化再试，不必反复重算
@@ -749,17 +824,33 @@ export class Game {
     return out;
   }
 
-  // 每次只试一位候选居民，避免一帧里算太久。只请得来"岛上盖得出住处"的居民。
+  // 每次只试一位候选居民，而且一帧里只算几毫秒，算不完下一帧接着算，免得画面顿一下。
+  // 只请得来"岛上盖得出住处、又不会挤到别人"的居民。
   tryArrive() {
-    if (!this.arriveList) this.arriveList = this.arrivalOrder();
-    const id = this.arriveList.shift();
-    if (id === undefined) {
-      this.arriveList = null;
-      this.noRoom = true;
-      this.noRoomVer = this.worldVer;
-      return;
+    // 算到一半岛上变了：从头再算
+    if (this.seek && this.seek.ver !== this.worldVer) {
+      if (this.arriveList) this.arriveList.unshift(this.seek.id); // 还没算出结果的这一位，接着先试
+      this.seek = null;
     }
-    if (!canHouse(this.world, this.roster, this.results, ARCHETYPES[id])) return;
+    if (!this.seek) {
+      if (!this.arriveList) this.arriveList = this.arrivalOrder();
+      const next = this.arriveList.shift();
+      if (next === undefined) {
+        this.arriveList = null;
+        this.noRoom = true;
+        this.noRoomVer = this.worldVer;
+        return;
+      }
+      this.seek = { id: next, ver: this.worldVer, it: seekHousing(this.world, this.roster, this.results, ARCHETYPES[next]) };
+    }
+    const id = this.seek.id;
+    const until = performance.now() + SEEK_MS;
+    let step;
+    do step = this.seek.it.next();
+    while (!step.done && performance.now() < until);
+    if (!step.done) return;
+    this.seek = null;
+    if (!step.value || [...this.visitors.ids()].includes(id)) return; // 算的这几帧里，他刚好坐船来做客了
     this.arriveList = null;
     this.arriveTimer = ARRIVE_DELAY;
     this.addResident(id, null, true);
@@ -829,6 +920,7 @@ export class Game {
     this.unlocked = unlockedAt(target);
     this.ui.setUnlocked(this.unlocked, fresh);
     this.arriveList = null;
+    this.seek = null;
     this.noRoom = false;
 
     const stage = stageFor(target);
@@ -846,6 +938,7 @@ export class Game {
       this.view.frameStage(stage);
       this.results = this.evaluate();
       this.adoptResults();
+      this.prosperity = prosperityOf(this.results); // 新陆地上的树可能正好让谁更满意
       this.view.sync(this.world, this.ctx(), 'bulk');
     }
 
@@ -874,10 +967,11 @@ export class Game {
     const m = MOD[id];
     if (m && !this.unlocked.has(id)) {
       this.audio.invalid();
-      this.ui.toast(t('toast.locked', LEVELS[unlockLevel(id)].need, nameOf(id)), 2.2);
+      this.ui.toast(t('toast.locked', unlockLevel(id) + 1, LEVELS[unlockLevel(id)].need, nameOf(id)), 2.6);
       return;
     }
     this.tool = this.tool === id ? null : id;
+    this.endStroke(); // 正按着拖的时候用键盘换了工具：手里这一笔到此为止
     if (this.tool !== 'move') this.clearSelection();
     this.rotOverride = false;
     if (m && this.tool && m.tab !== this.tab) {
@@ -910,15 +1004,30 @@ export class Game {
     this.refreshHover();
   }
 
-  pushUndo() {
-    this.undoStack.push(this.world.serialize());
+  // 按住拖动连着摆的那一笔收尾：接着拖不会再摆，要重新按下
+  endStroke() {
+    this.painting = false;
+    this.strokePushed = false;
+  }
+
+  // 手机上点了一下、还没确认的位置作废：撤销以后，原来瞄着的东西可能已经不是那一样了
+  dropAim() {
+    if (!this.aim) return;
+    this.aim = null;
+    this.ui.setAim(null);
+  }
+
+  pushUndo(snap = this.world.serialize()) {
+    this.undoStack.push(snap);
     if (this.undoStack.length > 120) this.undoStack.shift();
     this.redoStack.length = 0;
   }
 
   undo() {
     if (!this.undoStack.length) return;
+    this.endStroke();
     this.clearSelection();
+    this.dropAim();
     this.redoStack.push(this.world.serialize());
     this.world.load(this.undoStack.pop());
     this.audio.undo();
@@ -927,7 +1036,9 @@ export class Game {
 
   redo() {
     if (!this.redoStack.length) return;
+    this.endStroke();
     this.clearSelection();
+    this.dropAim();
     this.undoStack.push(this.world.serialize());
     this.world.load(this.redoStack.pop());
     this.audio.redo();
@@ -944,7 +1055,8 @@ export class Game {
     const c = this.world.cell(x, z);
 
     if (tool === 'remove') {
-      if (pick.balcony) return { kind: 'removeBalcony', x, z, level: pick.balcony.level, dir: pick.balcony.dir, valid: true };
+      // 触屏上瞄准以后又撤销过的话，那个阳台可能已经不在了
+      if (pick.balcony && c.s[pick.balcony.level]?.b[pick.balcony.dir]) return { kind: 'removeBalcony', x, z, level: pick.balcony.level, dir: pick.balcony.dir, valid: true };
       if (c.s.length) return { kind: 'remove', x, z, level: c.s.length - 1, solid: true, tall: SOLO[c.s[0].t] || 1, valid: true };
       // 拆了这一格，更外面的桥或水上小屋就悬空了：得先拆外面的
       if (c.g && this.world.wouldStrand(x, z)) return { kind: 'remove', x, z, level: 0, valid: false, reason: t('why.strand') };
@@ -1009,8 +1121,11 @@ export class Game {
     if (pk !== this.pickKey) {
       this.pickKey = pk;
       this.rotOverride = false;
+      this.quietPick = null;
     }
-    this.setHover(this.computeHover(pick));
+    const h = this.computeHover(pick);
+    // 刚在这儿放好，鼠标还没挪开：不接着说"这里已经有了"，不然像是没放成
+    this.setHover(h && !h.valid && pk && pk === this.quietPick ? null : h);
   }
 
   setHover(h) {
@@ -1038,7 +1153,8 @@ export class Game {
   // 预览旁边的一句话：放不了的原因，或者朝向、第几层
   hoverText(h) {
     if (!h.valid) return h.reason;
-    if (h.kind === 'paint') return h.brush === 'wall' && this.world.cell(h.x, h.z).s.length > 1 ? t('hint.floor', h.level + 1) : '';
+    // 写出颜色的名字：有的颜色光看不好分（红绿色弱的玩家更是）
+    if (h.kind === 'paint') return h.brush === 'wall' && this.world.cell(h.x, h.z).s.length > 1 ? `${nameOf(h.type)} · ${t('hint.floor', h.level + 1)}` : nameOf(h.type);
     if (h.type === 'balcony') return `${t('hint.facing', h.dir)} · ${t('hint.floor', h.level + 1)}`;
     if (h.kind === 'place' && h.rot) return t('hint.facing', h.dir);
     if (h.kind === 'place' && h.level >= 1) return t('hint.floor', h.level + 1);
@@ -1083,7 +1199,13 @@ export class Game {
     else if (h.kind === 'paint') this.audio.place(h.level, true);
     else this.audio.remove();
     this.commit('place');
+    if (!this.touch) {
+      this.quietPick = this.pickKey;
+      this.refreshHover();
+    }
     if (h.kind === 'place') this.visitors.onBuilt(h.type);
+    // 手机上没有撤销键（给画面腾地方）：拆错了就在提示里反悔
+    else if (h.kind !== 'paint' && this.touch && this.ui.dock) this.ui.toast(t('toast.removed'), 4, { label: t('act.undo'), run: () => this.undo(), once: true });
     return true;
   }
 
@@ -1117,8 +1239,9 @@ export class Game {
 
   // 真正把一批格子搬到新位置（turns：顺时针转几个 90°），圈选框跟到 rect
   applyRelocation(pairs, turns, rect) {
-    this.pushUndo();
+    const before = this.world.serialize();
     this.world.relocate(pairs, turns);
+    if (this.world.serialize() !== before) this.pushUndo(before); // 原地转一圈、什么都没变的，不占一步撤销
     // 住在里面、站在上面的居民跟着一起走
     const to = new Map(pairs.map((p) => [`${p.from.x},${p.from.z}`, p.to]));
     this.roster = this.rosterMoved(pairs);
@@ -1366,7 +1489,7 @@ export class Game {
       if (r.tier > before) {
         const delay = 380 + chimes++ * 260;
         setTimeout(() => this.audio.wish(r.tier), delay);
-        if (r.home) setTimeout(() => this.view.sparkle(r.home.x, r.home.z, r.home.level * H + 0.5), delay - 80);
+        if (r.home) setTimeout(() => this.view.cheer(r.home.x, r.home.z, r.home.level), delay - 80);
         res.say(r.text, 6.5);
         this.ui.celebrate(r.id);
         this.ui.toast(t('toast.tier', res.def.name, t('tier', r.tier)));
@@ -1376,7 +1499,7 @@ export class Game {
       } else if (bonusNow && !this.bonusDone[r.id]) {
         const delay = 380 + chimes++ * 260;
         setTimeout(() => this.audio.wish(2), delay);
-        if (r.home) setTimeout(() => this.view.sparkle(r.home.x, r.home.z, r.home.level * H + 0.5), delay - 80);
+        if (r.home) setTimeout(() => this.view.cheer(r.home.x, r.home.z, r.home.level), delay - 80);
         res.say(r.bonus.doneSay, 6.5);
         this.ui.celebrate(r.id);
         this.ui.toast(t('toast.bonusDone', res.def.name));
@@ -1490,7 +1613,7 @@ export class Game {
         return;
       }
       this.refreshHover();
-      if (this.painting && this.hover && this.hover.kind === 'place') this.act(this.hover, true);
+      if (this.painting && this.hover && (this.hover.kind === 'place' || this.hover.kind === 'paint')) this.act(this.hover, true);
     });
 
     cv.addEventListener('pointerdown', (e) => {
@@ -1510,6 +1633,7 @@ export class Game {
         this.moveDown(e);
       } else if (e.button === 0 && this.tool) {
         this.strokePushed = false;
+        this.quietPick = null; // 同一处又点了一下：这回要说清为什么放不了
         this.refreshHover();
         this.act(this.hover);
         this.painting = !!(MOD[this.tool] && MOD[this.tool].paint);
@@ -1567,16 +1691,32 @@ export class Game {
       if (document.hidden) flush();
     });
     window.addEventListener('pagehide', flush);
+    // 别的页面里存了同一座岛
+    window.addEventListener('storage', (e) => {
+      if (e.key === SAVE_KEY && e.newValue && this.started) this.yieldSave();
+    });
 
     window.addEventListener('keydown', (e) => {
       // 在输入框里打字的时候，不当成游戏的快捷键
       if (!this.started || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       const k = e.key.toLowerCase();
+      // 弹窗、图鉴、设置开着：按键不能动到后面的小岛，只认 Esc 关掉它
+      if (this.ui.dialogOpen()) {
+        if (k === 'escape') {
+          this.ui.closeDialogs();
+          e.preventDefault();
+        }
+        return;
+      }
+      // 带 Ctrl、⌘、Alt 的是浏览器自己的快捷键（刷新、关页面……），只留下撤销和重做
+      if (e.altKey || ((e.ctrlKey || e.metaKey) && k !== 'z' && k !== 'y')) return;
+      // Tab 用来切换工具栏的页；但正在用键盘在按钮之间走的话（Shift+Tab 可以走进去），还给浏览器
+      if (k === 'tab' && (e.shiftKey || this.ui.keyFocus())) return;
       // 数字键选的是当前这一页里的模块：1 到 9 是前九个，按住 Shift 再按数字是第十个往后的
       const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
       const slot = digit ? Number(digit[1]) - 1 + (e.shiftKey ? 9 : 0) : -1;
       const mod = slot >= 0 ? MODULES.find((m) => m.tab === this.tab && m.slot === slot) : null;
-      if (mod && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (mod) {
         this.selectTool(mod.id);
       } else if (k === 'tab') {
         const i = TABS.findIndex((tab) => tab.id === this.tab);
@@ -1758,6 +1898,10 @@ export class Game {
     this.strokePushed = false;
     this.act(h);
     this.strokePushed = false;
+    if (this.settings.tapHints < TAP_HINTS) {
+      this.settings.tapHints++;
+      this.saveSettings();
+    }
   }
 
   cancelAim() {
@@ -1796,7 +1940,8 @@ export class Game {
     const info = this.hoverText(h);
     const text = h.valid ? `${info ? `${info} · ` : ''}${t(place ? 'aim.again' : 'aim.againRemove')}` : info;
     // 没有"放下""取消"按钮：再点一次同一处就是确定，点别处就是换地方
-    this.ui.setAim({ text, short: info, bad: !h.valid, rot: !!h.rot });
+    const short = this.settings.tapHints < TAP_HINTS ? text : info;
+    this.ui.setAim({ text, short, bad: !h.valid, rot: !!h.rot });
   }
 
   // ---------- 每帧 ----------

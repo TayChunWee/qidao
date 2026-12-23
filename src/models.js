@@ -139,12 +139,14 @@ function glowTexture() {
   return t;
 }
 
-const glass = () =>
-  new THREE.MeshStandardMaterial({ color: C.glassDay, emissive: C.glassNight, emissiveIntensity: 0, flatShading: true, roughness: 0.35 });
+const glass = (lit) =>
+  new THREE.MeshStandardMaterial({ color: C.glassDay, emissive: lit, emissiveIntensity: 0, flatShading: true, roughness: 0.35 });
 
 export const mats = {
   solid: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 }),
-  glow: [glass(), glass(), glass()], // 三组窗户，入夜后先后亮起
+  // 居民：和别的东西一样靠顶点色，只是夜里自己带一点点亮，不然天一黑就只剩个黑影（亮多少由 view.js 按夜色调）
+  folk: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, emissive: '#b08a72', emissiveIntensity: 0 }),
+  glow: [glass(C.glassNight), glass('#ffb45e'), glass('#ffe6b0')], // 三组窗户，入夜后先后亮起；灯光各偏一点：暖黄、橘黄、浅黄
   lamp: new THREE.MeshStandardMaterial({ color: '#fff1c4', emissive: '#ffc86a', emissiveIntensity: 0.15, flatShading: true }),
   forge: new THREE.MeshStandardMaterial({ color: '#ffb46a', emissive: '#ff8a3c', emissiveIntensity: 1, flatShading: true }),
   lampGlow: new THREE.MeshBasicMaterial({
@@ -515,7 +517,9 @@ export function buildPart(kind, p = {}) {
       for (let i = 0; i < 4; i++) {
         const sx = (rand01(p.seed, i, 1) - 0.5) * 0.4;
         const sz = (rand01(p.seed, i, 2) - 0.5) * 0.4;
-        g.box(0.11, 0.012, 0.085, sx, 0.035, sz, C.roadStone, rand01(p.seed, i, 3) * 3);
+        // 嵌在路面里的圆石板：大小不一，微微露头
+        const r = 0.045 + rand01(p.seed, i, 4) * 0.03;
+        g.cyl(r * 0.88, r, 0.008, 7, sx, 0.035, sz, C.roadStone, rand01(p.seed, i, 3) * 3);
       }
       break;
     }
@@ -1213,37 +1217,65 @@ export function buildPart(kind, p = {}) {
 // 小人：原点在脚底，正面朝 +z
 export function buildResident(def) {
   const g = new Geo();
-  g.cyl(0.065, 0.1, 0.2, 8, 0, 0, 0, def.body);
-  g.ball(0.085, 0, 0.275, 0, C.skin, 1);
+  const shade = (hex, l) => `#${_c.set(hex).offsetHSL(0, 0, l).getHexString()}`;
+  const cloth = def.body;
+  const dark = shade(cloth, -0.1);
+  // 脚、身子（上窄下圆的一件罩衫，下摆深一道边）、领口、两只垂着的胳膊
+  for (const sx of [-0.038, 0.038]) g.box(0.042, 0.026, 0.062, sx, 0, 0.012, '#5f4a3e');
+  g.cyl(0.103, 0.1, 0.024, 12, 0, 0.022, 0, dark);
+  g.cyl(0.058, 0.103, 0.152, 12, 0, 0.046, 0, cloth);
+  g.cyl(0.05, 0.062, 0.016, 12, 0, 0.192, 0, shade(cloth, 0.13));
+  for (const sx of [-1, 1]) {
+    g.add(new THREE.CylinderGeometry(0.02, 0.026, 0.105, 7), dark, sx * 0.088, 0.142, 0.012, 0, 0, sx * 0.42);
+    g.ball(0.022, sx * 0.113, 0.09, 0.012, C.skin, 1);
+  }
+  // 头：脸、两颊、眼睛（帽檐底下也看得见）
+  g.ball(0.092, 0, 0.283, 0, C.skin, 2);
+  for (const sx of [-1, 1]) {
+    g.box(0.017, 0.027, 0.012, sx * 0.034, 0.27, 0.083, '#3b2f2a');
+    g.add(new THREE.BoxGeometry(0.02, 0.011, 0.008), '#f0a890', sx * 0.057, 0.256, 0.07, sx * 0.62);
+  }
+  // 头发：后脑一大团、额前一道；戴帽子的只露出两鬓和后脑
+  const hatted = !!def.hat;
+  g.add(new THREE.IcosahedronGeometry(0.098, 2).scale(1.02, hatted ? 0.8 : 0.94, 0.94), def.hair, 0, hatted ? 0.285 : 0.302, -0.022);
+  if (!hatted) {
+    g.add(new THREE.IcosahedronGeometry(0.06, 1).scale(1.35, 0.46, 0.62), def.hair, 0, 0.348, 0.05, 0, 0.3);
+    if (def.style === 'short') g.spike(0.012, 0.382, -0.02, 0.03, 0.045, def.hair, 5);
+    else {
+      g.ball(0.05, 0, 0.408, -0.035, def.hair, 1);
+      g.cyl(0.03, 0.034, 0.014, 8, 0, 0.372, -0.03, shade(cloth, 0.06)); // 发圈，和衣服一个颜色
+    }
+  }
   if (def.hat === 'straw') {
-    g.cyl(0.15, 0.15, 0.015, 10, 0, 0.32, 0, C.straw);
-    g.cyl(0.07, 0.085, 0.06, 8, 0, 0.33, 0, C.straw);
-    if (def.tint) g.cyl(0.084, 0.09, 0.022, 8, 0, 0.335, 0, def.tint);
+    g.cyl(0.158, 0.17, 0.014, 14, 0, 0.33, 0, C.straw);
+    g.cyl(0.07, 0.09, 0.068, 12, 0, 0.34, 0, C.straw);
+    g.cyl(0.088, 0.094, 0.024, 12, 0, 0.343, 0, def.tint || dark);
   } else if (def.hat === 'li') {
     // 斗笠
-    g.cone(0.17, 0.1, 10, 0, 0.305, 0, C.straw);
+    g.cone(0.19, 0.115, 14, 0, 0.312, 0, C.straw);
+    g.cone(0.05, 0.034, 10, 0, 0.398, 0, shade(C.straw, -0.12));
   } else if (def.hat === 'cone') {
     // 观星人的尖帽
-    g.cyl(0.13, 0.13, 0.015, 10, 0, 0.32, 0, def.hair);
-    g.cone(0.085, 0.2, 8, 0, 0.33, 0, def.hair);
-    g.ball(0.02, 0, 0.53, 0, C.spark);
+    g.cyl(0.142, 0.15, 0.014, 14, 0, 0.33, 0, def.hair);
+    g.cone(0.092, 0.22, 12, 0, 0.34, 0, def.hair);
+    g.cyl(0.082, 0.09, 0.02, 12, 0, 0.342, 0, C.spark);
+    g.ball(0.024, 0, 0.56, 0, C.spark, 1);
   } else if (def.hat === 'cap') {
-    g.cyl(0.088, 0.092, 0.045, 10, 0, 0.32, 0, def.tint || C.metal);
-    g.box(0.12, 0.012, 0.07, 0, 0.32, 0.09, def.tint || C.metal);
+    const cap = def.tint || C.metal;
+    g.add(new THREE.IcosahedronGeometry(0.1, 2).scale(1, 0.62, 1), cap, 0, 0.333, -0.004);
+    g.cyl(0.101, 0.101, 0.016, 14, 0, 0.318, -0.004, shade(cap, -0.08));
+    g.add(new THREE.CylinderGeometry(0.066, 0.066, 0.012, 12).scale(1, 1, 0.8), shade(cap, -0.08), 0, 0.324, 0.092, 0, 0.14);
   } else if (def.hat === 'toque') {
     // 面包师的高帽
-    g.cyl(0.085, 0.08, 0.07, 10, 0, 0.325, 0, def.tint);
-    g.ball(0.095, 0, 0.42, 0, def.tint, 1);
+    g.cyl(0.092, 0.088, 0.07, 14, 0, 0.332, 0, def.tint);
+    for (let i = 0; i < 5; i++) g.ball(0.052, Math.cos(i * 1.2566) * 0.05, 0.425, Math.sin(i * 1.2566) * 0.05, def.tint, 1);
+    g.ball(0.058, 0, 0.445, 0, def.tint, 1);
   } else if (def.hat === 'beret') {
-    g.ball(0.088, 0, 0.3, -0.02, def.hair, 1);
-    g.cyl(0.1, 0.08, 0.035, 10, 0.02, 0.345, 0, def.tint || '#c0504a');
-    g.ball(0.015, 0.02, 0.39, 0, def.tint || '#c0504a');
-  } else {
-    g.ball(0.09, 0, 0.3, -0.025, def.hair, 1);
-    if (def.style !== 'short') g.ball(0.045, 0, 0.39, -0.03, def.hair, 0);
+    const cap = def.tint || '#c0504a';
+    g.add(new THREE.IcosahedronGeometry(0.112, 2).scale(1.08, 0.36, 1), cap, 0.02, 0.362, -0.006, 0, 0, -0.14);
+    g.cyl(0.008, 0.01, 0.026, 6, 0.028, 0.398, -0.006, shade(cap, -0.1));
   }
-  for (const sx of [-0.032, 0.032]) g.box(0.018, 0.024, 0.01, sx, 0.265, 0.082, '#3b2f2a');
-  const mesh = new THREE.Mesh(g.build(), mats.solid);
+  const mesh = new THREE.Mesh(g.build(), mats.folk);
   mesh.castShadow = true;
   const group = new THREE.Group();
   group.add(mesh);
