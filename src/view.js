@@ -8,6 +8,8 @@ import { Anim, ease } from './anim.js';
 import { Weather } from './weather.js';
 import { Sea, SEA_LEVEL } from './sea.js';
 import { Fish, Birds } from './wildlife.js';
+import { NightGlow } from './glow.js';
+import { Balloons } from './balloons.js';
 
 // 跟着季节变色的东西：换季时这些零件要重画，别的不用动
 const SEASONAL = new Set(['tree', 'garden', 'field']);
@@ -15,6 +17,8 @@ const SEASONAL = new Set(['tree', 'garden', 'field']);
 const DRESSED = new Set(['roof', 'cone', 'flat', 'tree', 'garden', 'field', 'lamp', 'well', 'pavilion', 'fountain', 'market', 'windmill', 'lighthouse', 'door', 'balcony', 'rail', 'orchard', 'terrace', 'stilt', 'clock', 'bridge', 'library', 'innroof']);
 const SEASON_KEYS = [...new Set(SEASON_COLORS.flatMap((s) => Object.keys(s)))];
 const SUMMER = Object.fromEntries(SEASON_KEYS.map((k) => [k, C[k]])); // C 里原本的颜色
+// 整座房子落地以后才冒出来的零碎
+const LATE = new Set(['door', 'chimney', 'charm', 'conn']);
 const OVERCAST = new THREE.Color('#b9c2cc'); // 下雨下雪时天色往这个灰里靠
 const _a = new THREE.Color();
 const _b = new THREE.Color();
@@ -127,29 +131,50 @@ function mergeGeos(list) {
   return out;
 }
 
+// 落地时扬起的灰：一团边缘发虚的浅色，比一颗颗小石子轻
+function dustTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  r.addColorStop(0, 'rgba(236,222,192,0.72)');
+  r.addColorStop(0.55, 'rgba(232,216,184,0.4)');
+  r.addColorStop(1, 'rgba(232,216,184,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 class Particles {
   constructor(scene) {
     this.scene = scene;
     this.geo = new THREE.IcosahedronGeometry(1, 0);
     this.mats = {
-      dust: new THREE.MeshStandardMaterial({ color: C.dust, flatShading: true, roughness: 1, transparent: true, opacity: 0.9 }),
       smoke: new THREE.MeshStandardMaterial({ color: C.smoke, flatShading: true, roughness: 1, transparent: true, opacity: 0.75 }),
-      spark: new THREE.MeshBasicMaterial({ color: C.spark }),
       drop: new THREE.MeshBasicMaterial({ color: C.drop, transparent: true, opacity: 0.85 }),
     };
+    this.dust = new THREE.SpriteMaterial({ map: dustTexture(), transparent: true, depthWrite: false });
     this.live = [];
     this.pool = [];
+    this.puffs = []; // 用完的灰尘
   }
 
   spawn(type, x, y, z, vx, vy, vz, life, size, grav = 0) {
     if (this.live.length > 260) return;
-    const m = this.pool.pop() || new THREE.Mesh(this.geo);
-    m.material = this.mats[type];
+    const soft = type === 'dust';
+    const pool = soft ? this.puffs : this.pool;
+    const m = pool.pop() || (soft ? new THREE.Sprite(this.dust) : new THREE.Mesh(this.geo));
+    if (soft) size *= 3;
+    else {
+      m.material = this.mats[type];
+      m.rotation.set(Math.random() * 6, Math.random() * 6, 0);
+    }
     m.position.set(x, y, z);
-    m.rotation.set(Math.random() * 6, Math.random() * 6, 0);
     m.scale.setScalar(0.001);
     this.scene.add(m);
-    this.live.push({ m, vx, vy, vz, life, age: 0, size, grav, drag: type === 'smoke' ? 0.5 : type === 'spark' ? 1.5 : type === 'drop' ? 0.6 : 3.6 });
+    this.live.push({ m, pool, vx, vy, vz, life, age: 0, size, grav, drag: type === 'smoke' ? 0.5 : type === 'drop' ? 0.6 : 3.6 });
   }
 
   update(dt) {
@@ -159,7 +184,7 @@ class Particles {
       const f = p.age / p.life;
       if (f >= 1) {
         this.scene.remove(p.m);
-        this.pool.push(p.m);
+        p.pool.push(p.m);
         this.live.splice(i, 1);
         continue;
       }
@@ -174,6 +199,84 @@ class Particles {
       const s = p.size * Math.min(1, f * 8) * (1 - f) ** 0.7;
       p.m.scale.setScalar(Math.max(s, 0.001));
     }
+  }
+}
+
+// 愿望达成、升级时冒的星点。全岛庆祝时一下子有几百颗，所以合成一次绘制：位置、大小和明暗都由显卡按出生时刻算
+const SPARKS = 480;
+class Sparks {
+  constructor(scene) {
+    const geo = new THREE.BufferGeometry();
+    this.at = new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3); // 从哪儿冒出来
+    this.go = new THREE.BufferAttribute(new Float32Array(SPARKS * 3), 3); // 往哪儿飞
+    this.born = new THREE.BufferAttribute(new Float32Array(SPARKS * 3).fill(-1e3), 3); // 出生时刻、活多久、多大
+    geo.setAttribute('position', this.at);
+    geo.setAttribute('aGo', this.go);
+    geo.setAttribute('aBorn', this.born);
+    this.uniforms = { uTime: { value: 0 }, uPx: { value: 1 }, uMin: { value: 1 }, uCol: { value: new THREE.Color('#ffc93f') } };
+    this.points = new THREE.Points(
+      geo,
+      new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        transparent: true,
+        depthWrite: false,
+        vertexShader: `
+          attribute vec3 aGo;
+          attribute vec3 aBorn;
+          uniform float uTime;
+          uniform float uPx;
+          uniform float uMin; // 镜头拉得再远，一颗也不小于这么多像素，不然满岛庆祝时看不见
+          varying float vK;
+          void main() {
+            float age = uTime - aBorn.x;
+            float k = age / aBorn.y;
+            vK = k;
+            float slow = (1.0 - exp(-1.5 * age)) / 1.5; // 越飞越慢
+            vec3 p = position + aGo * slow + vec3(0.0, -0.35 * age * age, 0.0);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+            gl_PointSize = k < 0.0 || k > 1.0 ? 0.0 : max(aBorn.z * uPx, uMin) * min(1.0, k * 8.0) * pow(1.0 - k, 0.6);
+          }`,
+        fragmentShader: `
+          uniform vec3 uCol;
+          varying float vK;
+          void main() {
+            if (vK < 0.0 || vK > 1.0) discard;
+            // 四个尖的小星星
+            vec2 p = abs(gl_PointCoord - 0.5) * 2.0;
+            float star = 1.0 - smoothstep(0.75, 1.0, pow(p.x, 0.62) + pow(p.y, 0.62));
+            if (star < 0.02) discard;
+            gl_FragColor = vec4(mix(uCol, vec3(1.0), 0.45 * (1.0 - p.x - p.y)), star);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 5;
+    this.points.visible = false;
+    scene.add(this.points);
+    this.next = 0;
+    this.time = 0;
+    this.until = 0; // 最后一颗熄灭的时刻，之后整个不画
+  }
+
+  // wait：过多久才冒出来；size：世界单位
+  spawn(x, y, z, vx, vy, vz, life, size, wait = 0) {
+    const i = this.next;
+    this.next = (i + 1) % SPARKS;
+    this.at.setXYZ(i, x, y, z);
+    this.go.setXYZ(i, vx, vy, vz);
+    this.born.setXYZ(i, this.time + wait, life, size);
+    this.at.needsUpdate = this.go.needsUpdate = this.born.needsUpdate = true;
+    this.until = Math.max(this.until, this.time + wait + life);
+  }
+
+  // px：一个世界单位在画布上是多少像素；ratio：画布的像素比
+  update(dt, px, ratio) {
+    this.time += dt;
+    this.uniforms.uTime.value = this.time;
+    this.uniforms.uPx.value = px;
+    this.uniforms.uMin.value = 13 * ratio;
+    this.points.visible = this.time < this.until;
   }
 }
 
@@ -202,6 +305,9 @@ export class View {
     this.target = new THREE.Vector3(FRAMES[0].x, 0.7, FRAMES[0].z);
     this.targetGoal = this.target.clone();
     this.frame = FRAMES[0];
+    this.glide = 0; // 还有几秒镜头要慢慢地推，而不是一下到位
+    this.lift = 0; // 画面整个往下挪屏高的几成：开始画面上，标题在上面，岛就往下让一让
+    this.liftGoal = 0;
 
     this.hemi = new THREE.HemisphereLight('#ffffff', '#c9b99a', 1.6);
     this.scene.add(this.hemi);
@@ -217,10 +323,13 @@ export class View {
 
     this.anim = new Anim();
     this.particles = new Particles(this.scene);
+    this.sparks = new Sparks(this.scene);
     this.weather = new Weather(this.scene);
     this.sea = null; // 海面和鱼群要等有了世界（知道岸在哪儿）才做
     this.fish = null;
     this.birds = new Birds(this.scene);
+    this.nightGlow = new NightGlow(this.scene);
+    this.balloons = new Balloons(this.scene);
     this.scares = []; // 这一帧鸟影落在水面上的位置，给鱼看
     this.fx = 1; // 画质允许天气的粒子画几成，由 perf.js 调
     this.wet = 0; // 天有多阴（0-1），下雨下雪时慢慢变阴
@@ -271,6 +380,8 @@ export class View {
     this.hands = new Set(); // 钟楼的指针
     this.baked = new Map(); // 合并好的格子：第几格 → { meshes, hidden }（见 bake）
     this.toBake = new Map(); // 等着合并的格子：第几格 → 到什么时候
+    this.falling = new Set(); // 整座正往下落的格子
+    this.sinking = []; // 开始画面收场时，一格格往下沉的陆地
     this.stale = new Map(); // 换季后等着重画的零件：'格子:零件' → 要画成什么样。每帧画几个，不挤在同一帧里
     this.dayT = 0;
     this.emitters = [];
@@ -328,14 +439,14 @@ export class View {
     this.marker.renderOrder = 3;
     this.scene.add(this.marker);
 
-    // 点居民卡片时，在他的家上闪一下的标记
-    this.pingBox = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0, depthWrite: false }),
-    );
-    this.pingBox.visible = false;
-    this.pingBox.renderOrder = 3;
-    this.scene.add(this.pingBox);
+    // 点居民卡片时，在他的家上闪一下的标记。备两个：他的想法和另一位有关时，两家一起闪
+    this.pingBoxes = [0, 1].map(() => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0, depthWrite: false }));
+      b.visible = false;
+      b.renderOrder = 3;
+      this.scene.add(b);
+      return b;
+    });
 
     // 愿望达成时，亮在他家那一层外面的一圈边框
     this.cheerBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0, depthWrite: false }));
@@ -367,6 +478,10 @@ export class View {
     if (calm && calm.addEventListener) calm.addEventListener('change', () => (this.calm = calm.matches));
 
     this.hover = null;
+    // 先给一份尺寸垫底：嵌在别的网页里、一开始缩成零的时候 resize 不会算，镜头和落叶拿空的去除会算出坏数，放大以后也回不来
+    this.w = 1280;
+    this.h = 720;
+    this.viewH = VIEW_H;
     this.resize();
     window.addEventListener('resize', () => this.resize());
     // 有些手机浏览器转屏时不报 resize，或者报得太早，尺寸还是旧的
@@ -387,6 +502,8 @@ export class View {
         m.geometry.dispose();
       }
       for (const g of this.cellGroups) g.position.y = 0;
+      this.falling.clear();
+      this.balloons.clear();
       this.dropScatter();
     } else {
       this.terrain = buildTerrain(world);
@@ -448,13 +565,32 @@ export class View {
     };
   }
 
+  // 竖着拿的手机上下都是海：凑近到陆地的左右两头快碰到屏幕边，格子大些好点。返回比平时再放大几倍
+  fitZoom(f) {
+    if (this.w / this.h >= 0.75) return 1;
+    let half = 0; // 陆地从镜头中心往左右最远伸出多少。镜头斜着看，每次转九十度，两条对角线都要算
+    if (this.world) {
+      for (let z = 0; z < SIZE; z++) {
+        for (let x = 0; x < SIZE; x++) {
+          const c = this.world.cell(x, z);
+          if (c.locked || c.water) continue;
+          const p = this.cellCenter(x, z);
+          half = Math.max(half, Math.abs(p.x - f.x - (p.z - f.z)), Math.abs(p.x - f.x + (p.z - f.z)));
+        }
+      }
+    }
+    if (!half) return 1.18;
+    const fit = (this.viewH * this.w) / this.h / (Math.SQRT2 * (half + 1)) / f.zoom;
+    return Math.min(1.75, Math.max(1.18, fit));
+  }
+
   // 把镜头和阴影范围对准小岛现在的大小
   frameStage(stage, instant = false) {
     const f = FRAMES[stage];
     this.frame = f;
     this.targetGoal.set(f.x, 0.7, f.z);
-    // 竖着拿的手机上下都是海、两边正好装下：再凑近一点，格子大些好点
-    this.zoomGoal = f.zoom * (this.w / this.h < 0.75 ? 1.18 : 1);
+    this.fit = this.fitZoom(f);
+    this.zoomGoal = f.zoom * this.fit;
     if (instant) {
       this.target.copy(this.targetGoal);
       this.zoom = this.zoomGoal;
@@ -549,6 +685,66 @@ export class View {
     return last + 1.0;
   }
 
+  // 开始画面收场：房子从外往里一格格缩回去，陆地一格格沉回水里，只剩中间那一片，正好是新玩家的岛。
+  // 和 raiseZone 反着来，以后小岛长大时玩家会认出这个动作。返回要几秒
+  foldAway(people) {
+    const far = (x, z) => Math.hypot(x - START_CENTER.x, z - START_CENTER.z);
+    const when = (x, z) => Math.max(0, 11.5 - far(x, z)) * 0.13;
+    let last = 0;
+    this.dropScatter();
+    this.emitters = []; // 房子要没了，烟和水花也停
+    this.sprayers = [];
+    this.cellGroups.forEach((g, idx) => {
+      if (!this.parts[idx].size) return;
+      const at = when(idx % SIZE, Math.floor(idx / SIZE));
+      this.anim.add(g, 0.26, (k) => g.scale.setScalar(Math.max(0.001, 1 - ease.inBack(k))), { delay: at, onDone: () => (g.visible = false) });
+      last = Math.max(last, at + 0.26);
+    });
+    for (const r of people) {
+      const o = r.obj;
+      this.anim.add(o, 0.2, (k) => o.scale.setScalar(Math.max(0.001, 1 - k)), { delay: when(o.position.x + HALF_SIZE, o.position.z + HALF_SIZE), onDone: () => (o.visible = false) });
+    }
+    for (let zone = 1; zone <= MAX_STAGE; zone++) {
+      const land = this.zoneLand[zone];
+      if (!land) continue;
+      this.scene.remove(land);
+      land.geometry.dispose();
+      this.zoneLand[zone] = null;
+      this.zoneSand[zone] = buildZoneSand(this.world, zone);
+      this.scene.add(this.zoneSand[zone]);
+      for (const c of buildZoneCells(this.world, zone)) {
+        const at = when(c.x, c.z) + 0.2;
+        this.scene.add(c.mesh);
+        this.sinking.push(c.mesh);
+        this.anim.add(c.mesh, 0.6, (k) => (c.mesh.position.y = RISE_DEPTH * ease.inOut(k)), {
+          delay: at,
+          onStart: () => {
+            if ((c.x + c.z) % 3) return;
+            const p = c.mesh.position;
+            this.particles.spawn('drop', p.x, -0.12, p.z, (Math.random() - 0.5) * 0.6, 1.5 + Math.random(), (Math.random() - 0.5) * 0.6, 0.6, 0.06, -4);
+          },
+          onDone: () => (c.mesh.visible = false),
+        });
+        last = Math.max(last, at + 0.6);
+      }
+    }
+    return last;
+  }
+
+  // 收完（或者中途跳过）以后把格子的容器复原，还没沉完的陆地拿掉，接着就能摆新的世界
+  unfold() {
+    for (const m of this.sinking) {
+      this.anim.cancel(m);
+      this.scene.remove(m);
+    }
+    this.sinking.length = 0;
+    for (const g of this.cellGroups) {
+      this.anim.cancel(g);
+      g.visible = true;
+      g.scale.set(1, 1, 1);
+    }
+  }
+
   // ---------- 镜头 ----------
 
   pixelRatio() {
@@ -604,6 +800,13 @@ export class View {
     // 竖着拿的手机为了装下整座岛，画面本来就缩小了好几倍；放大的上限跟着抬高，
     // 放到最大时房子在屏幕上和电脑上差不多大
     this.zoomMax = ZOOM_MAX * Math.min(2.5, vh / VIEW_H);
+    // 玩到一半转了手机：横竖两种默认取景的倍数不一样，跟着换过去；玩家自己放大缩小的那部分留着
+    if (this.frame) {
+      const fit = this.fitZoom(this.frame);
+      this.zoom *= fit / this.fit;
+      this.zoomGoal *= fit / this.fit;
+      this.fit = fit;
+    }
     this.zoomGoal = Math.min(this.zoomGoal, this.zoomMax);
     this.camera.left = (-vh * aspect) / 2;
     this.camera.right = (vh * aspect) / 2;
@@ -624,24 +827,33 @@ export class View {
     );
     this.camera.lookAt(this.target);
     this.camera.zoom = this.zoom;
+    this.lift = lerp(this.lift, this.liftGoal, k * 0.35);
+    const cy = (this.lift * this.viewH) / this.zoom;
+    this.camera.top = this.viewH / 2 + cy;
+    this.camera.bottom = -this.viewH / 2 + cy;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
   }
 
+  // 玩家自己动了镜头：立刻跟手，不再慢慢推
   rotateCam(dir) {
+    this.glide = 0;
     this.azGoal += (dir * Math.PI) / 2;
   }
 
   zoomBy(delta) {
+    this.glide = 0;
     this.zoomGoal = Math.min(this.zoomMax, Math.max(0.5, this.zoomGoal * Math.exp(-delta * 0.0012)));
   }
 
   // 双指捏合：按两指间距变化的倍数缩放
   zoomScale(f) {
+    this.glide = 0;
     this.zoomGoal = Math.min(this.zoomMax, Math.max(0.5, this.zoomGoal * f));
   }
 
   pan(dx, dy) {
+    this.glide = 0;
     const wpp = this.viewH / this.zoom / this.h;
     const rx = Math.cos(this.az);
     const rz = -Math.sin(this.az);
@@ -705,7 +917,7 @@ export class View {
       const on = smooth(0.15 + g * 0.22, 0.35 + g * 0.22, night);
       mats.glow[g].emissiveIntensity = on * 1.5;
     }
-    mats.folk.emissiveIntensity = night * 0.14;
+    mats.folk.emissiveIntensity = night * 0.3;
     mats.lamp.emissiveIntensity = 0.15 + night * 2.2;
     mats.lampGlow.opacity = night * 0.5;
     mats.pane.emissiveIntensity = night * 0.55;
@@ -808,6 +1020,13 @@ export class View {
         const map = this.parts[idx];
         const descs = describeCell(world, x, z, ctx);
         const seen = new Set();
+        // 空地上盖第一层：墙、窗、屋顶当成一整座落下来，不是先掉一个光盒子再长出顶。
+        // 叠楼也一样：新的一层连同它上面的屋顶一起落下。base：这一次从哪个高度往上是新落下来的
+        const whole = mode === 'place' && !map.size && world.cell(x, z).s.length > 0;
+        const added = mode === 'place' && !whole ? descs.find((d) => /^b\d+$/.test(d.key) && d.y > 0 && !map.has(d.key)) : null;
+        const base = added ? added.y : Infinity;
+        const falling = [];
+        if (whole) this.dropCell(idx, () => this.impact(x, z, 0, 1));
         for (const d of descs) {
           seen.add(d.key);
           const y = d.y || 0;
@@ -815,10 +1034,12 @@ export class View {
           if (d.kind === 'tree' && d.p.seed % 2 === 0) trees.push([group.position.x, group.position.z]);
           const cur = map.get(d.key);
           if (cur && cur.sig === sig) {
+            if (this.stale.size) this.stale.delete(`${idx}:${d.key}`); // 又变回了现在这个样子：排着队的那一次作废
             if (Math.abs(cur.y - y) > 1e-4) {
               cur.y = y;
               this.unbake(idx);
-              this.moveTo(cur.obj, y);
+              if (y > base) falling.push([cur.obj, y]);
+              else this.moveTo(cur.obj, y);
             }
             this.addEmitter(group, cur.obj, y);
             continue;
@@ -849,9 +1070,14 @@ export class View {
           this.addEmitter(group, obj, y);
           if (cur) {
             this.destroy(cur.obj);
-            if (!quiet && mode !== 'init' && mode !== 'instant') this.popIn(obj);
+            if (y >= base) falling.push([obj, y]);
+            else if (!quiet && mode !== 'init' && mode !== 'instant') this.popIn(obj);
           } else if (mode === 'instant') {
             // 整块移动：东西已经在眼前挪过来了，直接出现，不再播动画
+          } else if (whole && !LATE.has(d.kind)) {
+            // 跟着整座一起落，不单独播
+          } else if (y >= base && !LATE.has(d.kind)) {
+            falling.push([obj, y]);
           } else if (mode === 'place' && d.anim === 'drop') {
             this.dropIn(obj, d.fall, () => this.impact(x, z, y, d.fall ? 1 : 0.7));
           } else if (mode === 'place') {
@@ -862,6 +1088,7 @@ export class View {
             this.growIn(obj, 0.012 * Math.min(order++, 20));
           }
         }
+        if (falling.length) this.dropStorey(falling, base, () => this.impact(x, z, base, 0.7));
         for (const [key, rec] of map) {
           if (seen.has(key)) continue;
           this.unbake(idx);
@@ -872,6 +1099,7 @@ export class View {
     }
     this.env.trees = trees;
     this.refreshScatter(world);
+    this.nightGlow.rebuild(world, ctx.homes || []);
     this.rebuildPicks(world);
     return { grown };
   }
@@ -1069,6 +1297,54 @@ export class View {
     });
   }
 
+  // 楼上新添的一层：墙、窗和屋顶当成一整块落到 base 这个高度，一起压扁、回弹。list：[[零件, 它该在的高度]]
+  dropStorey(list, base, onImpact) {
+    const fallT = this.calm ? 0 : 0.11;
+    list.forEach(([obj, y], i) => {
+      let hit = i > 0;
+      obj.visible = true;
+      this.anim.add(obj, fallT + 0.6, (k, time) => {
+        const fall = time < fallT;
+        if (!fall && !hit) {
+          hit = true;
+          onImpact();
+        }
+        const f = fall ? time / fallT : 1;
+        const tau = time - fallT;
+        const e = this.calm || k >= 1 ? 0 : fall ? -0.25 : Math.exp(-8 * tau) * Math.cos(20 * tau);
+        const sy = 1 - 0.3 * e;
+        obj.position.y = base + (y - base) * sy + 0.4 * (1 - f * f);
+        obj.scale.set(1 + 0.16 * e, sy, 1 + 0.16 * e);
+      });
+    });
+  }
+
+  // 一整格的东西一起落下、压扁、回弹
+  dropCell(idx, onImpact) {
+    const g = this.cellGroups[idx];
+    const fallT = this.calm ? 0 : 0.13;
+    let hit = false;
+    this.falling.add(idx);
+    this.anim.add(g, fallT + 0.62, (k, time) => {
+      if (time < fallT) {
+        const f = time / fallT;
+        g.position.y = 0.55 * (1 - f * f);
+        g.scale.set(0.93, 1.1, 0.93);
+        return;
+      }
+      if (!hit) {
+        hit = true;
+        this.falling.delete(idx);
+        onImpact();
+      }
+      const tau = time - fallT;
+      const e = this.calm ? 0 : Math.exp(-7.5 * tau) * Math.cos(19 * tau);
+      g.position.y = 0;
+      if (k >= 1) g.scale.set(1, 1, 1);
+      else g.scale.set(1 + 0.15 * e, 1 - 0.27 * e, 1 + 0.15 * e);
+    });
+  }
+
   growIn(obj, delay = 0) {
     obj.visible = false;
     obj.scale.setScalar(0.001);
@@ -1100,7 +1376,8 @@ export class View {
     if (this.calm) return;
     if (x < 0 || z < 0 || x >= SIZE || z >= SIZE) return;
     const idx = z * SIZE + x;
-    if (!this.parts[idx].size) return;
+    // 正往下落的不晃：两个动画用的是同一个容器，晃一下会把下落顶掉，房子就停在半空了
+    if (!this.parts[idx].size || this.falling.has(idx)) return;
     const g = this.cellGroups[idx];
     this.anim.add(
       g,
@@ -1133,8 +1410,9 @@ export class View {
     }
   }
 
-  ping(x, z, level) {
-    const b = this.pingBox;
+  // which：用哪一个标记（0 自己家，1 对方家）
+  ping({ x, z, level }, which = 0) {
+    const b = this.pingBoxes[which];
     this.anim.cancel(b);
     b.position.set(x - HALF_SIZE + 0.5, level * H + H / 2, z - HALF_SIZE + 0.5);
     b.visible = true;
@@ -1175,14 +1453,30 @@ export class View {
     this.sparkle(x, z, y + 0.5);
   }
 
-  sparkle(x, z, y) {
+  // n：冒几颗；wait：过多久才冒
+  sparkle(x, z, y, n = 18, wait = 0) {
     const cx = x - HALF_SIZE + 0.5;
     const cz = z - HALF_SIZE + 0.5;
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.28;
       const r = 0.2 + Math.random() * 0.5;
-      this.particles.spawn('spark', cx + Math.cos(a) * r, y + Math.random() * 0.3, cz + Math.sin(a) * r, Math.cos(a) * 0.5, 1.2 + Math.random() * 1.3, Math.sin(a) * 0.5, 0.9 + Math.random() * 0.5, 0.055 + Math.random() * 0.035, -0.4);
+      this.sparks.spawn(cx + Math.cos(a) * r, y + Math.random() * 0.3, cz + Math.sin(a) * r, Math.cos(a) * 0.5, 1.2 + Math.random() * 1.3, Math.sin(a) * 0.5, 0.9 + Math.random() * 0.5, 0.2 + Math.random() * 0.14, wait + Math.random() * 0.12);
     }
+  }
+
+  // 小岛升级：房子从岛中心往外一圈圈弹一下，屋顶冒几点光，住着人的房子放起气球，海鸥从头上飞过
+  festival() {
+    for (let z = 0; z < SIZE; z++) {
+      for (let x = 0; x < SIZE; x++) {
+        const c = this.world.cell(x, z);
+        if (c.locked || !this.parts[z * SIZE + x].size) continue;
+        const wait = 0.1 + Math.hypot(x - START_CENTER.x, z - START_CENTER.z) * 0.11;
+        this.wobble(x, z, 0.24, wait);
+        if (c.s.length) this.sparkle(x, z, c.s.length * H + 0.3, 5, wait);
+      }
+    }
+    if (!this.calm) this.balloons.release(this.world, (this.lastCtx && this.lastCtx.homes) || [], START_CENTER);
+    if (this.night < 0.5 && !this.raining) this.birds.wait = Math.min(this.birds.wait, 0.6);
   }
 
   // ---------- 拾取 ----------
@@ -1424,16 +1718,21 @@ export class View {
           c.material = mats.ghost;
           c.castShadow = false;
           c.receiveShadow = false;
+          c.renderOrder = 3;
+          const mask = new THREE.Mesh(c.geometry, mats.ghostMask);
+          mask.renderOrder = 2;
+          c.add(mask);
         }
       }
       // 描出轮廓：只取转折够大的棱，细碎的面不画
       for (const c of [...o.children]) {
-        if (!c.isMesh || !c.geometry.attributes.color) continue;
+        if (d.bare || !c.isMesh || !c.geometry.attributes.color) continue;
         const line = new THREE.LineSegments(new THREE.EdgesGeometry(c.geometry, 40), this.ghostLine);
         line.renderOrder = 4;
         c.add(line);
       }
-      o.rotation.y = 0;
+      if (!d.keep) o.rotation.y = 0;
+      o.userData.base = d.y || 0;
       this.ghost.add(o);
     }
     this.ghostType = type;
@@ -1448,9 +1747,13 @@ export class View {
 
   update(dt) {
     this.time += dt;
-    this.updateCamera(this.calm ? 1 : 1 - Math.exp(-dt * 9));
+    this.glide = Math.max(0, this.glide - dt);
+    this.updateCamera(this.calm ? 1 : 1 - Math.exp(-dt * (this.glide ? 2.2 : 9)));
     this.anim.update(dt);
     this.particles.update(dt);
+    const ratio = this.renderer.getPixelRatio();
+    this.sparks.update(dt, (this.h * ratio * this.zoom) / this.viewH, ratio);
+    this.balloons.update(dt, this.night);
     // 天气：阴晴慢慢变；雨雪只落在镜头看得到的那一片
     this.wet += Math.sign(this.wetGoal - this.wet) * Math.min(Math.abs(this.wetGoal - this.wet), dt / 8);
     const span = this.viewH / this.zoom;
@@ -1508,7 +1811,7 @@ export class View {
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
       this.ghost.rotation.y += dr * (1 - Math.exp(-dt * 18));
       const bob = 0.05 + Math.sin(this.time * 4) * 0.02;
-      for (const c of this.ghost.children) c.position.y = bob;
+      for (const c of this.ghost.children) c.position.y = c.userData.base + bob;
       if (this.ghostShake > 0) {
         this.ghostShake -= dt;
         const s = Math.sin(this.ghostShake * 60) * 0.07 * Math.max(0, this.ghostShake / 0.32);
@@ -1552,6 +1855,8 @@ export class View {
       season: SCENE.season,
       fx: this.fx,
     });
+    // 萤火虫只在春夏不下雨的夜里有；画质低档不画
+    this.nightGlow.update(this.time, this.night, this.az, this.renderer.getPixelRatio(), SCENE.season < 2 && !SCENE.snow && !this.raining && SCENE.detail > 0);
     if (this.sea) {
       this.sea.update(this.time);
       // 鸟的影子落在水面上的哪儿（顺着阳光从鸟往下找）：鱼看见影子掠过会惊散

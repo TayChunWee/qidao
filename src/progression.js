@@ -24,7 +24,8 @@ export const MAX_LV = LEVELS.length - 1;
 
 export function prosperityOf(results) {
   let p = 0;
-  for (const r of results) p += r.tier + (r.tier >= 1 && r.bonus && r.bonus.done ? 1 : 0);
+  // kept：以前实现过的新想法有几个；现在这个实现了的再加一个。实现过就一直算数
+  for (const r of results) p += r.tier + (r.kept || 0) + (r.bonus && r.bonus.done ? 1 : 0);
   return p;
 }
 

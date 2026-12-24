@@ -21,6 +21,7 @@ const ICON = {
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8"/><path d="M12 17v.2"/>'),
   music: svg('<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'),
   sound: svg('<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6"/>'),
+  waves: svg('<path d="M3 8.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/><path d="M3 13.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/><path d="M3 18.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/>'),
   gauge: svg('<path d="M3.34 19a10 10 0 1 1 17.32 0"/><path d="m12 14 4-4"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'),
   moon: svg('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'),
@@ -100,14 +101,14 @@ export class UI {
     this.buildToolbar();
     this.buildTop();
     this.wishBox = $('#wishes');
-    this.arrival = document.createElement('div');
+    this.arrival = document.createElement('button'); // 真的按钮：键盘才走得到
     this.arrival.className = 'arrival';
-    this.arrival.setAttribute('role', 'button');
     this.arrival.addEventListener('click', () => {
       this.h.clickSound();
       this.openAlbum();
     });
     this.wishBox.appendChild(this.arrival);
+    this.watchWishBox();
     this.albumFresh = false;
     this.albumNew = new Set(); // 图鉴里刚点亮、玩家还没翻到过的人
     this.tagBox = $('#tags');
@@ -122,6 +123,10 @@ export class UI {
       if (q.addEventListener) q.addEventListener('change', relayout);
       else if (q.addListener) q.addListener(relayout);
     }
+    // 焦点是怎么来的：鼠标、手指点过之后算 true；用 Shift+Tab 走进界面算 false（见 keyFocus）
+    this.byPointer = true;
+    document.addEventListener('pointerdown', () => (this.byPointer = true), true);
+    document.addEventListener('keydown', (e) => e.key === 'Tab' && e.shiftKey && (this.byPointer = false), true);
     this.relayout();
     this.guardPage();
     this.applyLang();
@@ -347,15 +352,11 @@ export class UI {
     $('#scrim').click();
   }
 
-  // 玩家是不是正用键盘在按钮之间走（鼠标点过的按钮也有焦点，但那不算）
+  // 玩家是不是正用键盘在按钮之间走。鼠标点过的按钮也有焦点，但那不算；
+  // 不能用 :focus-visible 判断：按下 Tab 的那一刻，浏览器已经把刚点过的按钮也算进去了
   keyFocus() {
     const el = document.activeElement;
-    if (!el || el === document.body) return false;
-    try {
-      return el.matches(':focus-visible');
-    } catch (e) {
-      return false; // 老浏览器不认识这个写法
-    }
+    return !this.byPointer && !!el && el !== document.body;
   }
 
   setThumbs(map) {
@@ -381,10 +382,10 @@ export class UI {
     this.syncBar();
   }
 
-  // 把某个模块滚进这一排看得见的地方（本来就看得见的不动）
+  // 把某个模块滚进这一排看得见的地方（本来就看得见的不动）。搬动、拆除固定在这一排外面，不用滚
   revealTool(el) {
     const bar = this.toolBar;
-    if (!el || !el.offsetParent || bar.scrollWidth <= bar.clientWidth) return;
+    if (!el || !bar.contains(el) || !el.offsetParent || bar.scrollWidth <= bar.clientWidth) return;
     const r = el.getBoundingClientRect();
     const br = bar.getBoundingClientRect();
     const pad = 40; // 两头淡出的那一段不算看得见
@@ -600,6 +601,7 @@ export class UI {
     $('#btn-tags').addEventListener('click', () => this.h.toggleTags());
     $('#btn-settings').innerHTML = ICON.settings;
     $('#ico-music').innerHTML = ICON.music;
+    $('#ico-ambient').innerHTML = ICON.waves;
     $('#ico-sfx').innerHTML = ICON.sound;
     $('#cam-left').addEventListener('click', () => this.h.rotateCam(-1));
     $('#cam-right').addEventListener('click', () => this.h.rotateCam(1));
@@ -613,6 +615,7 @@ export class UI {
       panel.hidden = !panel.hidden;
     });
     $('#vol-music').addEventListener('input', (e) => this.h.setMusic(e.target.value / 100));
+    $('#vol-ambient').addEventListener('input', (e) => this.h.setAmbient(e.target.value / 100));
     $('#vol-sfx').addEventListener('input', (e) => this.h.setSfx(e.target.value / 100));
     $('#vol-sfx').addEventListener('change', () => this.h.clickSound());
     $('#ico-fps').innerHTML = ICON.gauge;
@@ -735,8 +738,9 @@ export class UI {
     });
   }
 
-  setVolumes(music, sfx) {
+  setVolumes(music, ambient, sfx) {
     $('#vol-music').value = Math.round(music * 100);
+    $('#vol-ambient').value = Math.round(ambient * 100);
     $('#vol-sfx').value = Math.round(sfx * 100);
   }
 
@@ -967,6 +971,51 @@ export class UI {
     this.openWish(null);
   }
 
+  // 居民卡片放不下的时候：电脑上在底下露一颗小箭头，点了往下滚；手机版式是横着的一排，滚轮也能让它左右滚
+  watchWishBox() {
+    const box = this.wishBox;
+    const more = document.createElement('button');
+    more.className = 'wish-more';
+    more.innerHTML = `<i>${ICON.right}</i>`;
+    more.tabIndex = -1; // 键盘走到卡片上时会自己滚过去
+    more.addEventListener('click', () => box.scrollBy({ top: box.clientHeight * 0.8, behavior: 'smooth' }));
+    box.appendChild(more);
+    // 量高度会逼浏览器当场排版：攒到下一帧再量，刚改完卡片的那一帧不多花时间
+    let queued = false;
+    this.syncWishBox = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        more.classList.toggle('show', box.scrollHeight - box.clientHeight - box.scrollTop > 40);
+      });
+    };
+    box.addEventListener('scroll', this.syncWishBox, { passive: true });
+    window.addEventListener('resize', this.syncWishBox);
+    box.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.phone.matches || Math.abs(e.deltaX) > Math.abs(e.deltaY) || box.scrollWidth <= box.clientWidth) return;
+        e.preventDefault();
+        // 右手的单手版式里这一排是从右往左排的
+        box.scrollLeft += e.deltaY * (getComputedStyle(box).direction === 'rtl' ? -1 : 1);
+      },
+      { passive: false },
+    );
+  }
+
+  // 卡片排第几。刚庆祝过的先留在原地，等动画放完再挪，不然它一升档就跳到屏幕外面去了
+  placeWish(w, order) {
+    w.order = order;
+    const wait = (w.holdUntil || 0) - performance.now();
+    if (wait <= 0 || order <= Number(w.el.style.order || 0)) {
+      w.el.style.order = order;
+      return;
+    }
+    clearTimeout(w.orderTimer);
+    w.orderTimer = setTimeout(() => (w.el.style.order = w.order), wait);
+  }
+
   setWishes(results) {
     for (const r of results) {
       const w = this.wishEls.get(r.id);
@@ -974,10 +1023,10 @@ export class UI {
       w.tier = r.tier;
       w.bonus = !!(r.bonus && r.bonus.done);
       const el = w.el;
-      // 已经满意的居民收成一行，鼠标移上去再展开；还需要照顾的排在前面
+      // 已经满意的居民收成一行，鼠标移上去再展开；还需要照顾的排在前面，再是满意但还能更进一步的，然后是有新想法没实现的，心满意足的排最后
       el.classList.toggle('compact', r.tier >= 2);
       // 旅客排在最前面。他们只有两个心愿，卡片上写"旅客"，表情比如愿的个数高一档（刚到时也是笑着的）
-      el.style.order = r.guest ? -1 : r.tier < 2 ? 0 : r.bonus && !r.bonus.done ? 1 : 2;
+      this.placeWish(w, r.guest ? -1 : r.tier < 2 ? 0 : r.tier === 2 ? 1 : r.bonus && !r.bonus.done ? 2 : 3);
       el.querySelector('.tier').textContent = r.guest ? t('g.tag') : t('tier', r.tier);
       if (r.guest) el.querySelector('.wish-text').textContent = r.wish;
       el.querySelectorAll('.pips i').forEach((p, i) => p.classList.toggle('on', i < 3 ? i < r.tier : w.bonus));
@@ -988,6 +1037,7 @@ export class UI {
       this.setMood(w, r.tier + (r.guest ? 1 : 0));
     }
     this.renderWishDetail();
+    this.syncWishBox();
   }
 
   // 居民数，以及还有没有新居民要来。电脑版式里那句说明收起来了，光标指上去才浮现（和繁荣度一样用浏览器自带的提示）
@@ -1226,10 +1276,12 @@ export class UI {
         : p.state === 'now'
           ? `<p class="pf-hint">${t('al.hintNow')}</p>`
           : '';
+    // 实现过的新想法，新的在前
+    const deeds = p.deeds.length ? `<h5>${t('al.sec.deeds')}</h5><ul class="pf-deeds">${p.deeds.map((s) => `<li>${s}</li>`).join('')}</ul>` : '';
     return (
       `<div class="pf-body"><h5>${t('al.sec.bio')}</h5><p>${p.bio}</p>` +
       `<dl><dt>${t('al.sec.home')}</dt><dd>${t(`al.home.${p.home}`)}</dd><dt>${t('al.sec.mood')}</dt><dd>${t(`al.mood.${p.mood}`)}</dd></dl>` +
-      `<h5>${t('al.sec.wish')}</h5><p>${p.wish}</p>${last}</div>`
+      `<h5>${t('al.sec.wish')}</h5><p>${p.wish}</p>${last}${deeds}</div>`
     );
   }
 
@@ -1351,7 +1403,10 @@ export class UI {
       w.el.classList.toggle('down', delta < 0 || bonus < 0);
       const tag = w.el.querySelector('.wish-preview');
       let text = '';
-      if (delta) {
+      if (p && p.love) {
+        text = t('preview.love');
+        this.setMood(w, 3);
+      } else if (delta) {
         text = t(delta > 0 ? 'preview.up' : 'preview.down', t(w.guest ? 'g.tier' : 'tier', p.tier));
         this.setMood(w, delta < 0 ? 4 : p.tier + (w.guest ? 1 : 0));
       } else if (bonus) {
@@ -1373,6 +1428,7 @@ export class UI {
     const w = this.wishEls.get(id);
     if (!w) return;
     const el = w.el;
+    w.holdUntil = performance.now() + 2600;
     el.classList.remove('celebrate');
     void el.offsetWidth;
     el.classList.add('celebrate');
@@ -1428,11 +1484,16 @@ export class UI {
         g = { el, key: '' };
         this.tagEls.set(s.id, g);
       }
-      const key = `${w.mood}|${w.spec.name}`;
+      const key = `${w.mood}|${w.spec.name}|${s.paint}`;
       if (g.key !== key) {
         g.key = key;
         g.el.firstChild.innerHTML = avatar(s.id, w.spec.look, w.mood);
         g.el.lastChild.textContent = w.spec.name;
+        if (s.paint) {
+          const i = document.createElement('i');
+          i.textContent = s.paint;
+          g.el.lastChild.appendChild(i);
+        }
       }
       g.el.classList.add('show');
       g.el.classList.toggle('near', !!s.near);
@@ -1554,7 +1615,8 @@ export class UI {
 
   // ---------- 存档备份 ----------
 
-  // 导出：把小岛写成一段文字让玩家自己收好；导入：贴回这段文字，先看一眼里面是什么，再按一次才真的换掉
+  // 导出：把小岛写成一段文字让玩家自己收好；导入：贴回这段文字，先看一眼里面是什么，再按一次才真的换掉。
+  // 还有平时藏着的第三页：以前有存档没读出来的话，把当时留下的原文给玩家复制走
   buildBackup(settingsPanel) {
     const box = $('#backup');
     const text = $('#bk-text');
@@ -1579,13 +1641,13 @@ export class UI {
       mode = m;
       ready = null;
       for (const b of modes.children) b.classList.toggle('on', b.dataset.mode === m);
-      text.readOnly = m === 'out';
-      text.value = m === 'out' ? this.h.exportSave() : '';
+      text.readOnly = m !== 'in';
+      text.value = m === 'out' ? this.h.exportSave() : m === 'old' ? this.h.brokenSave() : '';
       text.placeholder = m === 'in' ? t('bk.paste') : '';
       text.scrollTop = 0;
-      $('#bk-note').textContent = t(m === 'out' ? 'bk.outNote' : 'bk.inNote');
+      $('#bk-note').textContent = t(`bk.${m}Note`);
       undone();
-      go.textContent = t(m === 'out' ? 'bk.copy' : 'bk.load');
+      go.textContent = t(m === 'in' ? 'bk.load' : 'bk.copy');
       say('');
     };
     const close = () => (box.hidden = true);
@@ -1619,23 +1681,26 @@ export class UI {
         go.classList.add('done');
         doneTimer = setTimeout(() => {
           undone();
-          if (mode === 'out') go.textContent = t('bk.copy');
+          if (mode !== 'in') go.textContent = t('bk.copy');
         }, 3000);
       }
       // 自动复制不成的也算：文字已经替玩家选中了，接下来是手动复制
-      this.h.backedUp();
+      if (mode === 'out') this.h.backedUp();
     };
-    this.openBackup = () => {
+    // m：直接翻到哪一页（'old' 是没读出来的那份）
+    this.openBackup = (m = 'out') => {
       this.h.clickSound();
       settingsPanel.hidden = true;
       $('#feedback').hidden = true;
       $('#credits').hidden = true;
       $('#faq').hidden = true;
       this.closeAlbum();
-      setMode('out');
+      const old = !!this.h.brokenSave();
+      modes.querySelector('[data-mode="old"]').hidden = !old;
+      setMode(m === 'old' && old ? 'old' : 'out');
       box.hidden = false;
     };
-    $('#btn-backup').addEventListener('click', this.openBackup);
+    $('#btn-backup').addEventListener('click', () => this.openBackup());
     modes.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.dataset.mode === mode) return;
@@ -1645,7 +1710,7 @@ export class UI {
     });
     // 导出时点一下文字就整段选中，手动复制也方便
     text.addEventListener('click', () => {
-      if (mode === 'out') selectAll();
+      if (mode !== 'in') selectAll();
     });
     text.addEventListener('input', () => {
       if (mode !== 'in') return;
@@ -1655,7 +1720,7 @@ export class UI {
     });
     go.addEventListener('click', () => {
       this.h.clickSound();
-      if (mode === 'out') return copy();
+      if (mode !== 'in') return copy();
       const code = text.value;
       if (!code.trim()) return say(t('bk.empty'), true);
       if (ready === code) {
@@ -1821,6 +1886,7 @@ export class UI {
   toast(text, seconds = 1.8, action = null) {
     const el = this.toastEl;
     const k = this.toastKeep;
+    this.toastUndo = !!action && !!action.undo;
     if (action && action.once) this.toastKeep = null;
     else if (action) {
       if (!k || k.text !== text) this.toastKeep = { text, seconds, action, at: performance.now(), back: false, came: false };
@@ -1853,8 +1919,45 @@ export class UI {
     }, seconds * 1000);
   }
 
+  // 又动了别的东西：还露着的那条“拆掉了 [撤销]”收起来，不然点下去撤掉的是后来那一步
+  dropUndoToast() {
+    if (!this.toastUndo) return;
+    this.toastUndo = false;
+    clearTimeout(this.toastTimer);
+    this.toastEl.classList.remove('show', 'act');
+  }
+
   hideStart() {
     $('#start').classList.add('gone');
+    document.body.classList.remove('titled');
+  }
+
+  // 开始画面一上来是一片雾（只有标题和按钮），后面的岛准备好了雾再散开
+  clearMist() {
+    requestAnimationFrame(() => $('#start').classList.add('clear'));
+  }
+
+  // 头一次来的玩家按下开始：标题和按钮退掉，写一句话，后面的岛自己收回去。这时候再点一下就跳过
+  foldStart(line) {
+    const el = $('#start');
+    el.querySelector('.start-line').textContent = line;
+    el.classList.add('fold');
+    // 有人习惯连点两下：过一会儿才开始认，不然第二下就把整段跳过去了
+    setTimeout(() => el.addEventListener('pointerdown', () => this.h.start()), 600);
+  }
+
+  // 界面快出来了：那句话先退掉，不和卡片叠在一起
+  hushStart() {
+    $('#start').classList.add('hush');
+  }
+
+  // 不演动画的版本：雾合上，写一句话，趁看不见的时候换岛，再散开
+  coverStart(line, swap) {
+    const el = $('#start');
+    el.querySelector('.start-line').textContent = line;
+    el.classList.add('cover');
+    el.classList.remove('clear');
+    setTimeout(swap, 1500);
   }
 
   // from：从第几步开始（老玩家只需要看新加的最后一步）
@@ -1863,7 +1966,7 @@ export class UI {
     this.tutDone = onDone;
     // 触屏的说法不一样；其中"居民在哪"那一步只有手机版式才换
     const tutSteps = () => {
-      if (!this.touch) return t('tut');
+      if (!this.touch) return this.phone.matches ? t('tut').map((s, k) => (k === 3 ? t('tut.touch')[3] : s)) : t('tut');
       if (this.dock) return t('tut.dock');
       return t('tut.touch').map((s, k) => (k === 3 && !this.phone.matches ? t('tut')[3] : s));
     };

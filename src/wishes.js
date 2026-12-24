@@ -8,7 +8,7 @@
 // 住得满意的居民过一阵会冒出一个"新想法"（想离某样东西或某个人近一点），实现了繁荣度再加 1。
 import { SIZE, DIRS, PAINTS, ROOF_DEFAULT, WALL_DEFAULT } from './config.js';
 import { PATHS } from './world.js';
-import { t } from './i18n.js';
+import { t, inVoice } from './i18n.js';
 
 export const FIRST_RESIDENTS = ['tang', 'mo'];
 
@@ -87,9 +87,12 @@ const sideRoofs = (w, h) => DIRS.map((d) => w.roofOf(w.cell(h.x + d.x, h.z + d.z
 // 每个条件：test(世界, 住处) 是否满足；need 卡片上的提示；say 居民自己的说法。
 // need 和 say 的文字在 lang/ 的文字表里（c.<条件>.need / .say），用到的时候才按当前语言去取。
 // 有的居民对同一个条件有自己的说法，这时把那句话的键传进来。
+// 有几种还写着它占什么地方，冒新想法时用来看两个人能不能挨着住：
+//   dir 阳台得朝哪边；top 得在最顶上；high 这栋楼至少三层；sides 房子四面里要占掉几面；door 门口要有路；wall 要和隔壁房间相连
 
 export const cond = {
   facing: (d) => ({
+    dir: d,
     test: (w, h) => h.dir === d,
     get need() {
       return t('c.facing.need', d);
@@ -151,6 +154,7 @@ export const cond = {
   }),
   // needKey：住阳台的人要说清是"阳台装在几层"，光把楼盖高没有用
   minLevel: (k, sayKey = 'c.minLevel.say', needKey = 'c.minLevel.need') => ({
+    high: k >= 2,
     test: (w, h) => h.level >= k,
     get need() {
       return t(needKey, k);
@@ -160,6 +164,7 @@ export const cond = {
     },
   }),
   topFloor: () => ({
+    top: true,
     test: (w, h) => w.cell(h.x, h.z).s.length - 1 === h.level,
     get need() {
       return t('c.topFloor.need');
@@ -169,6 +174,7 @@ export const cond = {
     },
   }),
   height: (k) => ({
+    high: k >= 3,
     test: (w, h) => w.cell(h.x, h.z).s.length >= k,
     get need() {
       return t('c.height.need', k);
@@ -190,6 +196,7 @@ export const cond = {
     },
   }),
   gardens: (n) => ({
+    sides: n,
     test: (w, h) => adjacent(w, h.x, h.z, 'garden').length >= n,
     get need() {
       return t('c.gardens.need', n);
@@ -199,6 +206,7 @@ export const cond = {
     },
   }),
   road: () => ({
+    door: true,
     test: (w, h) => adjacent(w, h.x, h.z, 'road').length >= 1,
     get need() {
       return t('c.road.need');
@@ -280,6 +288,7 @@ export const cond = {
     },
   }),
   joined: () => ({
+    wall: true,
     test: (w, h) => [0, 1, 2, 3].some((d) => w.connected(h.x, h.z, h.level, d)),
     get need() {
       return t('c.joined.need');
@@ -415,6 +424,7 @@ export const cond = {
     },
   }),
   fields: (n) => ({
+    sides: n,
     test: (w, h) => adjacent(w, h.x, h.z, 'field').length >= n,
     get need() {
       return t('c.fields.need', n);
@@ -425,6 +435,7 @@ export const cond = {
   }),
   // 紧挨着 n 个某种地面物件。key：这句话在文字表里的键
   beside: (type, n, key) => ({
+    sides: n,
     test: (w, h) => adjacent(w, h.x, h.z, type).length >= n,
     get need() {
       return t(`${key}.need`);
@@ -652,6 +663,7 @@ export const ARCHETYPES = {
     look: { body: '#7f9a6a', hair: '#ece8de', style: 'short' },
     home: 'ground',
     calm: true,
+    lone: true,
     must: [cond.alone()],
     want: [cond.trees(2, 2), cond.quiet(3)],
     dream: cond.trees(4, 2),
@@ -907,6 +919,7 @@ export const ARCHETYPES = {
     look: { body: '#b7a58a', hair: '#ece8de', style: 'bun' },
     home: 'ground',
     calm: true,
+    lone: true,
     must: [cond.deadEnd()],
     want: [cond.quiet(2), cond.trees(1, 2)],
     dream: cond.near('orchard', 2),
@@ -995,8 +1008,11 @@ export const ARCHETYPES = {
     recipe: (x, z) => [[['room', x, z]], ...around(x, z, (cx, cz) => [['room', x, z], ['clock', cx, cz]])],
   },
 };
+// 几位老人：同一句通用的话，有的语言要换成老人的口气（文字表里键名带 @old、@gran 的那几句）
+const VOICES = { mo: 'old', song: 'old', shu: 'old', yubo: 'old', lan: 'old', deng: 'old', wan: 'old', zhong: 'old', jing: 'gran' };
 for (const [id, a] of Object.entries(ARCHETYPES)) {
   a.id = id;
+  a.voice = VOICES[id] || '';
   if (!a.needs) a.needs = [];
   for (const k of ['name', 'wish', 'ask', 'almost', 'happy', 'title', 'bio']) {
     Object.defineProperty(a, k, { get: () => t(`res.${id}.${k}`), enumerable: true });
@@ -1009,10 +1025,104 @@ export function eligibleIds(unlocked, present) {
 }
 
 // ---------- 新想法 ----------
-// bonus：{ k: 'near', type, r } | { k: 'friend', id } | { k: 'avoid', id } | { k: 'wall', c }（想把自己家的墙刷成第 c 种颜色）
+// 住得满意的人过一阵会冒出一个新想法。大多是“想和某个人怎么住”，要把两家的位置放在一起想：
+//   { k: 'across', id }       隔一条路对门
+//   { k: 'share', id, type }  合用一样东西（花园、水井……），要夹在两家中间
+//   { k: 'walk', id }         从家门口顺着路走得到他家
+//   { k: 'face', id }         阳台对着阳台
+//   { k: 'stack', id }        住同一栋楼
+//   { k: 'friend', id }       住得近一点
+//   { k: 'avoid', id }        住得远一点
+// 也有只关自己的：
+//   { k: 'yard' }             住在一个院子边上（院子见 world.js 的 yardAt）
+//   { k: 'near', type, r }    离某样东西近一点
+//   { k: 'wall', c }          把自己家的墙刷成第 c 种颜色
+// 实现过一次就算数，之后怎么改动都不收回
 
 const FRIEND_R = 3; // 想住得近：两家相隔不超过几格
 const AVOID_R = 4; // 想住得远：两家至少隔开几格
+const FACE_R = 5; // 阳台对阳台：中间最多空几格
+const SHARED = ['garden', 'well', 'pavilion', 'fountain']; // 陆地上的两家能合用的东西；水上小屋只合用码头
+
+const allOf = (s) => [...s.must, ...s.want];
+const asks = (s, k) => allOf(s).some((c) => c[k]);
+// 必须朝哪边开阳台；没有讲究的是 undefined
+const dirOf = (spec) => spec.must.map((c) => c.dir).find((d) => d !== undefined);
+// 一位要晒太阳（两格内没有三层楼），另一位自己的房子就得三层以上：这两家住不到一起
+const shades = (a, b) => (a.sun && asks(b, 'high')) || (b.sun && asks(a, 'high'));
+// 两家住一栋楼，房子四面各要占几面，加起来不能超过四面
+const faces4 = (a, b) => {
+  const most = (s) => Math.max(0, ...allOf(s).map((c) => c.sides || 0));
+  const either = (k) => (asks(a, k) || asks(b, k) ? 1 : 0);
+  return most(a) + most(b) + either('door') + either('wall') <= 4;
+};
+// 在一栋楼里要占哪儿：'base' 底层（或者开着铺子的二楼）、'top' 最顶上、'' 哪层都行。两个人要占同一处就住不到一栋楼里
+const berth = (s) => {
+  if (s.home === 'ground' || s.home.startsWith('over')) return 'base';
+  return s.home === 'terrace' || asks(s, 'top') ? 'top' : '';
+};
+
+// 和另一位居民有关的几种。fits：这两位的性子和住处做不做得到；met：两家这样住，算不算成了
+const PAIR = {
+  across: {
+    fits: (a, b) => a.home !== 'stilt' && b.home !== 'stilt' && !a.lone && !b.lone && !shades(a, b),
+    met: (w, h, o) => {
+      const dx = o.x - h.x;
+      const dz = o.z - h.z;
+      return (!dx || !dz) && Math.abs(dx + dz) === 2 && isPath(w.cell(h.x + dx / 2, h.z + dz / 2));
+    },
+  },
+  share: {
+    fits: (a, b, type) => !a.lone && !b.lone && !shades(a, b) && (a.home === 'stilt' || b.home === 'stilt' ? type === 'dock' : SHARED.includes(type)),
+    met: (w, h, o, type) =>
+      DIRS.some((d) => {
+        const x = h.x + d.x;
+        const z = h.z + d.z;
+        const c = w.cell(x, z);
+        return !!c && has(type)(c) && Math.abs(x - o.x) + Math.abs(z - o.z) === 1;
+      }),
+  },
+  walk: {
+    fits: () => true,
+    met: (w, h, o) => (h.x === o.x && h.z === o.z) || roadReach(w, h.x, h.z, (c) => c === w.cell(o.x, o.z)),
+  },
+  face: {
+    fits: (a, b) => {
+      if (a.home !== 'balcony' || b.home !== 'balcony') return false;
+      const p = dirOf(a);
+      const q = dirOf(b);
+      return p === undefined || q === undefined || (p + 2) % 4 === q;
+    },
+    met: (w, h, o) => {
+      if (h.dir === undefined || o.dir === undefined || h.level !== o.level || (h.dir + 2) % 4 !== o.dir) return false;
+      const d = DIRS[h.dir];
+      for (let k = 1; k <= FACE_R + 1; k++) {
+        const x = h.x + d.x * k;
+        const z = h.z + d.z * k;
+        if (x === o.x && z === o.z) return k > 1;
+        const c = w.cell(x, z);
+        if (!c || w.heightOf(c) > h.level) return false;
+      }
+      return false;
+    },
+  },
+  stack: {
+    fits: (a, b) => {
+      const solo = (s) => s.lone || s.home === 'stilt' || s.home === 'tower';
+      if (solo(a) || solo(b) || (berth(a) && berth(a) === berth(b))) return false;
+      // 上面加了露台，这栋楼至少三层
+      const roofed = (a.sun && b.home === 'terrace') || (b.sun && a.home === 'terrace');
+      return !roofed && !shades(a, b) && faces4(a, b);
+    },
+    met: (w, h, o) => h.x === o.x && h.z === o.z,
+  },
+  friend: { fits: () => true, met: (w, h, o) => cheb(h, o) <= FRIEND_R },
+};
+// 冒出哪一种的分量。眼下想不出来的种类不算在内
+const WEIGHT = { face: 26, across: 20, share: 20, stack: 14, walk: 12, avoid: 12, yard: 12, wall: 10, near: 10, friend: 6 };
+// 这几种要把几家的位置一起排。岛小、人少的头两级先不想
+const HARD = ['face', 'across', 'stack', 'yard'];
+
 // 可能冒出来的"想离某样东西近一点"
 const NEAR_POOL = [
   { type: 'garden', r: 1 },
@@ -1050,73 +1160,99 @@ export function bonusConflicts(roster, r) {
     const o = NEAR_POOL.find((n) => n.type === b.type);
     return !o || (o.noisy && !!r.spec.calm) || (o.tall && !!(r.spec.sun || r.spec.peak));
   }
-  if (b.k !== 'friend') return false;
+  if (b.k === 'yard') return !likesYard(r.spec);
   const other = roster.find((x) => x.spec.id === b.id);
-  return !other || !!clash(r.spec, other.spec);
+  if (b.k === 'avoid') return !other;
+  return !PAIR[b.k] || !other || clash(r.spec, other.spec) || !PAIR[b.k].fits(r.spec, other.spec, b.type);
 }
 
+// 住在院子边上合不合他的性子：怕吵的、要独门独户的、住水上和塔上的都不会这么想
+const likesYard = (s) => !s.calm && !s.lone && s.home !== 'stilt' && s.home !== 'tower';
+
+// h：他自己的住处；homes：所有人的住处
 function bonusMet(w, b, h, homes) {
   if (b.k === 'near') return countNear(w, h.x, h.z, b.r, has(b.type)) > 0;
   if (b.k === 'wall') {
     const blk = blockAt(w, h);
     return !!blk && blk.t === 'room' && blk.c === b.c;
   }
+  if (b.k === 'yard') return DIRS.some((d) => w.yardAt(h.x + d.x, h.z + d.z));
   const other = homes.get(b.id);
-  if (b.k === 'friend') return !!other && cheb(h, other) <= FRIEND_R;
-  return !other || cheb(h, other) >= AVOID_R;
+  if (b.k === 'avoid') return !!other && cheb(h, other) >= AVOID_R; // 把对方的家拆了不算
+  return !!other && !!PAIR[b.k] && PAIR[b.k].met(w, h, other, b.type);
 }
 
-function bonusInfo(b) {
-  if (b.k === 'wall') return { text: t('bonus.wall.text', b.c), say: t('bonus.wall.say', b.c), doneSay: t('bonus.wall.done', b.c) };
-  if (b.k === 'near') {
-    return { text: t('bonus.near.text', b.type, b.r), say: t('bonus.near.say', b.type), doneSay: t('bonus.near.done', b.type) };
-  }
-  const name = ARCHETYPES[b.id] ? ARCHETYPES[b.id].name : t('neighbor');
-  if (b.k === 'friend') {
-    return { text: t('bonus.friend.text', name, FRIEND_R), say: t('bonus.friend.say', name), doneSay: t('bonus.friend.done', name) };
-  }
-  return { text: t('bonus.avoid.text', name, AVOID_R), say: t('bonus.avoid.say', name), doneSay: t('bonus.avoid.done') };
+// 卡片上的话、冒出想法时说的话、实现时说的话
+export function bonusInfo(b) {
+  const name = b.id ? (ARCHETYPES[b.id] ? ARCHETYPES[b.id].name : t('neighbor')) : '';
+  const args = {
+    near: [b.type, b.r],
+    wall: [b.c],
+    yard: [],
+    share: [name, b.type],
+    friend: [name, FRIEND_R],
+    avoid: [name, AVOID_R],
+    face: [name, FACE_R],
+  }[b.k] || [name];
+  return { text: t(`bonus.${b.k}.text`, ...args), say: t(`bonus.${b.k}.say`, ...args), doneSay: t(`bonus.${b.k}.done`, ...args) };
 }
 
 const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-// 给第 i 位居民想一个现在还没实现的新想法；实在想不出来就返回 null
+// 给第 i 位居民想一个现在还没实现、以前也没想过的新想法；实在想不出来就返回 null
 export function makeBonus(w, roster, results, i, unlocked) {
   const me = roster[i].spec;
   const home = results[i].home;
   if (!home) return null;
+  const homes = new Map();
+  results.forEach((r) => r.home && homes.set(r.id, r.home));
+  const past = roster[i].past || [];
+  const pool = {}; // 种类 → 能想的
+  const add = (b) => {
+    if (past.some((p) => p.k === b.k && p.id === b.id && p.type === b.type && p.c === b.c)) return;
+    if (!bonusMet(w, b, home, homes)) (pool[b.k] = pool[b.k] || []).push(b);
+  };
+
+  // 想和谁怎么住：从住得近的几位里挑。对方正惦记着我的不挑，免得两个人的想法拧着
   const others = [];
   results.forEach((r, j) => {
-    if (j !== i && r.home) others.push({ spec: roster[j].spec, d: cheb(home, r.home) });
+    if (j === i || !r.home) return;
+    const o = roster[j];
+    if (o.bonus && !o.done && o.bonus.id === me.id) return;
+    others.push({ spec: o.spec, d: cheb(home, r.home) });
   });
-
-  const near = NEAR_POOL.filter(
-    (o) =>
-      unlocked.has(o.type) &&
-      !(o.noisy && me.calm) &&
-      !(o.tall && (me.sun || me.peak)) &&
-      countNear(w, home.x, home.z, o.r, has(o.type)) === 0,
-  );
-  const friends = others
-    .filter((o) => o.d > FRIEND_R && !clash(me, o.spec))
-    .sort((a, b) => a.d - b.d)
-    .slice(0, 3);
-  const avoid = me.calm ? others.filter((o) => o.spec.loud && o.d < AVOID_R - 1) : [];
-
+  others.sort((a, b) => a.d - b.d);
+  for (const k of Object.keys(PAIR)) {
+    const list = others.filter((o) => !clash(me, o.spec) && (k !== 'friend' || o.d > FRIEND_R));
+    for (const o of list) {
+      if ((pool[k] || []).length >= 5) break;
+      const types = k !== 'share' ? [undefined] : ['dock', ...SHARED].filter((y) => unlocked.has(y));
+      const ok = types.filter((y) => PAIR[k].fits(me, o.spec, y));
+      if (ok.length) add(k === 'share' ? { k, id: o.spec.id, type: pickOne(ok) } : { k, id: o.spec.id });
+    }
+  }
+  if (me.calm) for (const o of others) if (o.spec.loud && o.d < AVOID_R - 1) add({ k: 'avoid', id: o.spec.id });
+  if (likesYard(me)) add({ k: 'yard' });
+  for (const o of NEAR_POOL) {
+    if (unlocked.has(o.type) && !(o.noisy && me.calm) && !(o.tall && (me.sun || me.peak))) add({ k: 'near', type: o.type, r: o.r });
+  }
   // 想给自己家的墙换个颜色：粉刷解锁以后才会有，对颜色另有主意的居民不会想这个
   const mine = blockAt(w, home);
-  const canPaint = unlocked.has('paint') && !me.hue && !!mine && mine.t === 'room';
-  const repaint = () => ({ k: 'wall', c: pickOne(PAINTS.filter((c) => c !== mine.c && c !== WALL_DEFAULT)) });
-
-  const roll = Math.random();
-  if (canPaint && roll > 0.8) return repaint();
-  if (avoid.length && roll < 0.15) return { k: 'avoid', id: pickOne(avoid).spec.id };
-  if (friends.length && (roll < 0.38 || !near.length)) return { k: 'friend', id: pickOne(friends).spec.id };
-  if (near.length) {
-    const o = pickOne(near);
-    return { k: 'near', type: o.type, r: o.r };
+  if (unlocked.has('paint') && !me.hue && mine && mine.t === 'room') {
+    const c = pickOne(PAINTS.filter((v) => v !== mine.c && v !== WALL_DEFAULT));
+    add({ k: 'wall', c });
   }
-  return canPaint ? repaint() : null;
+
+  // 全岛头一个新想法挑最简单的，让玩家先认识这是什么
+  if (pool.near && roster.every((r) => !r.bonus && !(r.past || []).length)) return pickOne(pool.near);
+  const early = !unlocked.has('dock');
+  const kinds = Object.keys(pool).filter((k) => !early || !HARD.includes(k));
+  let roll = Math.random() * kinds.reduce((s, k) => s + WEIGHT[k], 0);
+  for (const k of kinds) {
+    roll -= WEIGHT[k];
+    if (roll < 0) return pickOne(pool[k]);
+  }
+  return null;
 }
 
 // ---------- 评估 ----------
@@ -1131,11 +1267,12 @@ const KEEP_SCORE = 1e5;
 const STAY_SCORE = 10; // 同等条件下不搬家
 
 // 一位居民在岛上所有"必须条件都满足"的住处，以及差一点的那些。
-// score 只算愿望本身；新想法、保持现状这些加分在分房的时候再加
-function candidates(w, spec) {
+// score 只算愿望本身；新想法、保持现状这些加分在分房的时候再加。skip：这些住处不看
+function candidates(w, spec, skip = null) {
   const ok = new Map();
   let partial = null;
   HOMES[spec.home](w, (h) => {
+    if (skip && skip.has(keyOf(h))) return;
     const failMust = spec.must.filter((c) => !c.test(w, h));
     if (failMust.length) {
       if (!partial || failMust.length < partial.length) partial = failMust;
@@ -1203,21 +1340,29 @@ function assign(cost) {
   return out;
 }
 
-function describe(w, spec, pick, cand) {
-  const out = { id: spec.id, tier: 0, home: null, key: null, spot: null, bonus: null };
+// taken：已经有人住的住处。lead：岛上有没有他能考虑的空房子（不论还差什么）
+function describe(w, spec, pick, cand, taken) {
+  const out = { id: spec.id, tier: 0, home: null, key: null, spot: null, bonus: null, lead: false };
   if (!pick) {
+    // 还差什么，只看空着的房子：拿别人住着的房子来说，玩家照着做了也没用
+    const free = cand.ok.size ? null : candidates(w, spec, taken).partial;
     if (cand.ok.size) {
       out.need = [t('need.taken')];
       out.text = t('say.taken');
+    } else if (free) {
+      out.lead = true;
+      out.need = free.map((c) => c.need);
+      out.text = free[0].say;
     } else if (cand.partial) {
-      out.need = cand.partial.map((c) => c.need);
-      out.text = cand.partial[0].say;
+      out.need = [t('need.more'), ...cand.partial.map((c) => c.need)];
+      out.text = spec.ask;
     } else {
       out.need = [t(`home.${spec.home}`)];
       out.text = spec.ask;
     }
     return out;
   }
+  out.lead = true;
   out.tier = pick.tier;
   out.home = pick.h;
   out.key = pick.k;
@@ -1235,12 +1380,15 @@ function describe(w, spec, pick, cand) {
   return out;
 }
 
-// "想住得离某人近（远）"的新想法要看那个人住哪儿，而他也可能跟着搬。所以分完一次以后照新的住处再分，
+// 和别人有关的新想法要看那个人住哪儿，而他也可能跟着搬。所以分完一次以后照新的住处再分，
 // 直到没人再动；万一几种分法来回打转，就取其中最好的一种。最多试这么多次
 const SETTLE_MAX = 6;
-const social = (b) => !!b && (b.k === 'friend' || b.k === 'avoid');
+// 还没实现的新想法才影响分房；实现过的已经算数，不必再为它挑地方
+const pending = (r) => (r.bonus && !r.done ? r.bonus : null);
+const social = (b) => !!b && !!b.id;
 
-// roster：[{ spec, homeKey, bonus }]。homeKey 是居民现在住的地方，同等条件下不搬家。
+// roster：[{ spec, homeKey, bonus, done, past }]。homeKey 是居民现在住的地方，同等条件下不搬家；
+// bonus 是现在的新想法，done 是它实现过没有，past 是以前实现过的那些。
 // 住处按"全岛居民加起来最满意"来分配，所以给新居民盖的房子不会被老居民抢走；也不会为了让新居民住下，把老居民挤到更差的地方。
 export function evaluateAll(w, roster) {
   const n = roster.length;
@@ -1256,16 +1404,22 @@ export function evaluateAll(w, roster) {
       }
     }
   }
-  const spot = (k) => {
-    const [x, z] = k.split(',').map(Number);
-    return { x, z };
+  // 每个人现在住在哪。原来的住处已经不合适（或者拆掉）的，只知道在哪一格哪一层
+  const homesAt = (at) => {
+    const homes = new Map();
+    roster.forEach((r, i) => {
+      if (!at[i]) return;
+      const c = cands[i].ok.get(at[i]);
+      const [x, z, level] = at[i].split(',').map(Number);
+      homes.set(r.spec.id, c ? c.h : { x, z, level });
+    });
+    return homes;
   };
   // 每位居民另有一列"暂时没地方住"，代价比任何真实住处都高
   const BIG = 1e6;
   // at：每位居民现在住在哪（没有就是 null）。返回照这个分出来的新住处
   const share = (at) => {
-    const homes = new Map();
-    roster.forEach((r, i) => at[i] && homes.set(r.spec.id, spot(at[i])));
+    const homes = homesAt(at);
     const cost = roster.map((r, i) => {
       const now = cands[i].ok.get(at[i]);
       const row = new Array(keys.length + n).fill(BIG * 2);
@@ -1273,7 +1427,7 @@ export function evaluateAll(w, roster) {
         let score = c.score;
         if (now && c.tier >= now.tier) score += KEEP_SCORE;
         if (k === at[i]) score += STAY_SCORE;
-        if (r.bonus && bonusMet(w, r.bonus, c.h, homes)) score += BONUS_SCORE;
+        if (pending(r) && bonusMet(w, r.bonus, c.h, homes)) score += BONUS_SCORE;
         row[index.get(k)] = BIG - score;
       }
       for (let j = 0; j < n; j++) row[keys.length + j] = BIG;
@@ -1283,15 +1437,14 @@ export function evaluateAll(w, roster) {
   };
   // 一种分法到底有多好：各人的满意加上真的实现了的新想法
   const worth = (at) => {
-    const homes = new Map();
-    roster.forEach((r, i) => at[i] && homes.set(r.spec.id, spot(at[i])));
+    const homes = homesAt(at);
     return roster.reduce((sum, r, i) => {
       const c = cands[i].ok.get(at[i]);
-      return c ? sum + c.score + (r.bonus && bonusMet(w, r.bonus, c.h, homes) ? BONUS_SCORE : 0) : sum;
+      return c ? sum + c.score + (pending(r) && bonusMet(w, r.bonus, c.h, homes) ? BONUS_SCORE : 0) : sum;
     }, 0);
   };
   let at = share(roster.map((r) => r.homeKey || null));
-  if (roster.some((r) => social(r.bonus))) {
+  if (roster.some((r) => social(pending(r)))) {
     const tried = [at];
     for (let i = 1; i < SETTLE_MAX; i++) {
       const next = share(at);
@@ -1308,13 +1461,16 @@ export function evaluateAll(w, roster) {
       tried.push(next);
     }
   }
-  const results = roster.map((r, i) => describe(w, r.spec, cands[i].ok.get(at[i]) || null, cands[i]));
+  const taken = new Set(at.filter(Boolean));
+  // 各人用各人的口气说（目前只有日文分）
+  const results = roster.map((r, i) => inVoice(r.spec.voice, () => describe(w, r.spec, cands[i].ok.get(at[i]) || null, cands[i], taken)));
   // 新想法有没有实现，要等所有人都分好住处才知道
   const homes = new Map();
   for (const r of results) if (r.home) homes.set(r.id, r.home);
   results.forEach((res, i) => {
-    const b = roster[i].bonus;
-    if (b) res.bonus = { ...bonusInfo(b), done: !!res.home && bonusMet(w, b, res.home, homes) };
+    const r = roster[i];
+    res.kept = (r.past || []).length;
+    if (r.bonus) res.bonus = { ...inVoice(r.spec.voice, () => bonusInfo(r.bonus)), done: !!r.done || (!!res.home && bonusMet(w, r.bonus, res.home, homes)) };
   });
   return results;
 }
@@ -1333,14 +1489,15 @@ function applyOps(w, ops) {
 // 所以写成一段一段的：每试完一格停一下，由 game.js 分在好几帧里跑完。最后返回 true 或 false
 export function* seekHousing(w, roster, results, spec) {
   const trialRoster = [...roster, { spec, homeKey: null, bonus: null }];
-  const fits = (world) => {
+  const fits = function* (world) {
     // 先只看新居民自己有没有合适的住处，没有就不必给全岛重新分房
     if (!candidates(world, spec).ok.size) return false;
+    yield; // 给全岛重新分一次房是最费时间的一步，单独占一段
     const res = evaluateAll(world, trialRoster);
     if (res[res.length - 1].tier < 1) return false;
     return results.every((r, i) => res[i].tier >= r.tier);
   };
-  if (fits(w)) return true;
+  if (yield* fits(w)) return true;
   for (let z = 0; z < SIZE; z++) {
     for (let x = 0; x < SIZE; x++) {
       const c = w.cell(x, z);
@@ -1350,7 +1507,7 @@ export function* seekHousing(w, roster, results, spec) {
         const [t0, x0, z0, o0] = ops[0];
         if (!w.check(t0, x0, z0, o0 || {}).ok) continue; // 第一步就放不下，不用再试
         const trial = w.clone();
-        if (applyOps(trial, ops) && fits(trial)) return true;
+        if (applyOps(trial, ops) && (yield* fits(trial))) return true;
       }
     }
   }

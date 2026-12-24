@@ -1,6 +1,7 @@
 // 用代码生成所有模型。每个零件合并成一个带顶点色的网格，窗户等发光部分单独一个网格。
 import * as THREE from './vendor/three.module.min.js';
 import { C, H, BODY, HALF, DIRS, DIR_RY, opp, SIZE, rand01, hash } from './config.js';
+import { CHARM } from './charms.js';
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -90,6 +91,15 @@ export class Geo {
     return this;
   }
 
+  shift(x, y, z) {
+    for (let i = 0; i < this.pos.length; i += 3) {
+      this.pos[i] += x;
+      this.pos[i + 1] += y;
+      this.pos[i + 2] += z;
+    }
+    return this;
+  }
+
   // 平躺着的一片（落叶、水洼、冰面）：pts 是一圈 [x, z]，法线朝上
   flat(pts, y, color) {
     _c.set(color);
@@ -142,11 +152,22 @@ function glowTexture() {
 const glass = (lit) =>
   new THREE.MeshStandardMaterial({ color: C.glassDay, emissive: lit, emissiveIntensity: 0, flatShading: true, roughness: 0.35 });
 
+// 自发光乘上顶点色
+function ownGlow(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= vColor.rgb;');
+  };
+  return mat;
+}
+
 export const mats = {
   solid: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 }),
-  // 居民：和别的东西一样靠顶点色，只是夜里自己带一点点亮，不然天一黑就只剩个黑影（亮多少由 view.js 按夜色调）
-  folk: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, emissive: '#b08a72', emissiveIntensity: 0 }),
+  // 居民：和别的东西一样靠顶点色，只是夜里自己带一点点亮，不然天一黑就只剩个黑影（亮多少由 view.js 按夜色调）。
+  // 亮的是他自己衣服的颜色，稍微偏暖，像被手里的灯笼照着；统一加一种颜色的话，所有人都成了同一个灰褐色
+  folk: ownGlow(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0, emissive: '#ffdcb4', emissiveIntensity: 0 })),
   glow: [glass(C.glassNight), glass('#ffb45e'), glass('#ffe6b0')], // 三组窗户，入夜后先后亮起；灯光各偏一点：暖黄、橘黄、浅黄
+  lantern: new THREE.MeshBasicMaterial({ vertexColors: true }),
+  balloon: ownGlow(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0, emissive: '#ffffff', emissiveIntensity: 0 })), // 升级时放的气球，见 balloons.js
   lamp: new THREE.MeshStandardMaterial({ color: '#fff1c4', emissive: '#ffc86a', emissiveIntensity: 0.15, flatShading: true }),
   forge: new THREE.MeshStandardMaterial({ color: '#ffb46a', emissive: '#ff8a3c', emissiveIntensity: 1, flatShading: true }),
   lampGlow: new THREE.MeshBasicMaterial({
@@ -176,9 +197,12 @@ export const mats = {
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
+    vertexColors: true, // 只用来让光束由近到远变淡（见 beamGeo）
   }),
   // 下雨时草地上的水洼：平时看不见，雨下一阵子才慢慢显出来
   puddle: new THREE.MeshStandardMaterial({ color: '#86b4c6', roughness: 0.12, metalness: 0, transparent: true, opacity: 0, depthWrite: false }),
+  // 虚影先只写一遍深度再上色：半透明，但看不穿到背面去，不然门窗屋顶的线全叠在一起
+  ghostMask: new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
   ghost: new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -199,6 +223,8 @@ beamGeo.setAttribute(
   'position',
   new THREE.Float32BufferAttribute([0, 0, 0.03, 3.2, 0, 0.5, 3.2, 0, -0.5, 0, 0, -0.03, -3.2, 0, -0.5, -3.2, 0, 0.5], 3),
 );
+// 第四个数是不透明度：灯那一头最亮，到远端淡到没有，不会像纸片一样一刀切齐
+beamGeo.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1.6, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1.6, 1, 1, 1, 0, 1, 1, 1, 0], 4));
 
 // 现在岛上是什么光景，零件照着它画。由 view.js 在换季、换画质时改：
 // season 0 春 1 夏 2 秋 3 冬；snow 积雪有多厚（0 没有，1-3 越来越厚）；detail 画得多细（0 低 1 中 2 高）
@@ -317,6 +343,10 @@ export function buildPart(kind, p = {}) {
           g.box(0.18, 0.24, 0.03, sx, 0.2, z, C.frame);
           glow.box(0.12, 0.18, 0.04, sx, 0.23, z, '#fff');
         }
+      } else if (p.v === 3) {
+        g.box(0.2, 0.28, 0.03, -0.2, 0.19, z, C.frame);
+        glow.box(0.14, 0.22, 0.04, -0.2, 0.22, z, '#fff');
+        g.box(0.24, 0.03, 0.06, -0.2, 0.17, z + 0.03, C.trim);
       } else if (p.v === 1) {
         g.box(0.42, 0.22, 0.03, 0, 0.23, z, C.frame);
         glow.box(0.36, 0.16, 0.04, 0, 0.26, z, '#fff');
@@ -326,6 +356,36 @@ export function buildPart(kind, p = {}) {
         g.box(0.2, 0.3, 0.03, 0, 0.17, z, C.frame);
         glow.box(0.14, 0.24, 0.04, 0, 0.2, z, '#fff');
         for (const sx of [-0.155, 0.155]) g.box(0.08, 0.3, 0.025, sx, 0.17, z + 0.005, C.shutter);
+      }
+      break;
+    }
+
+    case 'yard': {
+      // 院子上空的一串彩旗，旗子中间夹着小灯泡，夜里会亮。a：绳子沿南北（0）还是东西（1）拉；off：偏向哪一边
+      ry = p.a ? Math.PI / 2 : 0;
+      glowMat = mats.lamp;
+      const x0 = 0.5 * (p.a ? -DIRS[p.off].z : DIRS[p.off].x); // 拉在这一格的边上：凉亭的顶和树冠都宽到 0.45
+      const at = (s) => [s * 0.58, 0.02 - 0.15 * (1 - s * s)]; // s 从 -1 到 1：沿绳子的位置、高度
+      const cols = ['#e0604c', '#f3c65a', '#6fa3cf', '#7fb56c', '#f0a0b4', '#fffaf0'];
+      for (let i = 0; i < 12; i++) {
+        const [z0, y0] = at(-1 + i / 6);
+        const [z1, y1] = at(-1 + (i + 1) / 6);
+        g.add(new THREE.BoxGeometry(0.012, 0.012, Math.hypot(z1 - z0, y1 - y0) + 0.01), C.woodDark, x0, (y0 + y1) / 2, (z0 + z1) / 2, 0, -Math.atan2(y1 - y0, z1 - z0));
+        const [zm, ym] = at(-1 + (i + 0.5) / 6);
+        if (i % 2) glow.ball(0.026, x0, ym - 0.03, zm, '#fff', 1);
+        else g.add(new THREE.ConeGeometry(0.085, 0.15, 4).scale(0.25, 1, 1), cols[(i / 2 + p.seed) % 6], x0, ym - 0.075, zm, 0, Math.PI);
+      }
+      break;
+    }
+
+    case 'charm': {
+      ry = DIR_RY[p.d];
+      glowMat = mats.lamp;
+      if (CHARM[p.id]) CHARM[p.id](g, p.lv, glow);
+      // 塔身比房间瘦，墙上也没有窗要让：往里、往中间挪
+      if (p.on === 'tower') {
+        g.shift(-0.17, 0, -0.07);
+        glow.shift(-0.17, 0, -0.07);
       }
       break;
     }
@@ -1282,6 +1342,50 @@ export function buildResident(def) {
   return group;
 }
 
+// 小人手里拿的东西，局部坐标和小人一样（原点在脚底，正面朝 +z）。音符各是一个小网格
+export function buildHeld(kind) {
+  const g = new Geo();
+  const group = new THREE.Group();
+  const add = (geo, mat) => {
+    const m = new THREE.Mesh(geo, mat);
+    group.add(m);
+    return m;
+  };
+  if (kind === 'lantern') {
+    g.box(0.012, 0.012, 0.1, 0.115, 0.155, 0.07, C.woodDark);
+    g.box(0.05, 0.012, 0.05, 0.115, 0.13, 0.12, C.metal);
+    g.box(0.05, 0.012, 0.05, 0.115, 0.055, 0.12, C.metal);
+    g.box(0.046, 0.066, 0.046, 0.115, 0.066, 0.12, '#ffdf96');
+    add(g.build(), mats.lantern); // 自己发光、不受光照的一份材质。只是一个亮点，不往地上投光：人会走动，满地光斑跟着跑就花了
+  } else if (kind === 'read') {
+    for (const s of [-1, 1]) {
+      g.add(new THREE.BoxGeometry(0.075, 0.1, 0.014), '#8c4a3a', s * 0.036, 0.165, 0.125, s * -0.35, -0.6);
+      g.add(new THREE.BoxGeometry(0.066, 0.09, 0.014), '#fffaf0', s * 0.035, 0.17, 0.119, s * -0.35, -0.6);
+    }
+    add(g.build(), mats.solid);
+  } else if (kind === 'fish') {
+    g.add(new THREE.BoxGeometry(0.014, 0.62, 0.014).translate(0, 0.31, 0), C.woodDark, 0.09, 0.12, 0.08, 0, 0.95);
+    g.box(0.005, 0.72, 0.005, 0.09, -0.24, 0.585, C.frame);
+    g.ball(0.025, 0.09, -0.24, 0.585, '#e8604f');
+    add(g.build(), mats.solid);
+  } else if (kind === 'flute') {
+    g.add(new THREE.CylinderGeometry(0.011, 0.011, 0.24, 6), '#8f6a3c', 0.075, 0.245, 0.1, 0, 0, Math.PI / 2);
+    add(g.build(), mats.solid);
+    for (const [x, col] of [[0.06, '#5a4a7a'], [0.16, '#b35a48']]) {
+      const n = new Geo().ball(0.024, 0, 0, 0, col).box(0.009, 0.09, 0.009, 0.02, 0, 0, col).box(0.035, 0.014, 0.009, 0.034, 0.078, 0, col);
+      const m = add(n.build(), mats.solid);
+      m.position.set(x, 0.4, 0.08);
+    }
+  } else if (kind === 'talk') {
+    // 头上的话泡：一块白的圆角小牌，三个点。由 residents.js 转着让它一直朝向镜头
+    g.add(new THREE.IcosahedronGeometry(0.12, 2).scale(1.15, 0.72, 0.28), '#fffdf6', 0, 0.56, 0);
+    g.add(new THREE.ConeGeometry(0.035, 0.07, 4), '#fffdf6', -0.03, 0.465, 0, 0, Math.PI);
+    for (const x of [-0.055, 0, 0.055]) g.ball(0.016, x, 0.562, 0.032, '#8a7568');
+    add(g.build(), mats.folk);
+  }
+  return group;
+}
+
 // 送旅客来的船：比码头边拴着的小船大一圈，有船舱和一面帆。船头朝本地的 +z
 export function buildBoat() {
   const g = new Geo();
@@ -1359,21 +1463,89 @@ export function buildZoneCells(world, zone) {
   return out;
 }
 
-// 还没长出陆地的沙洲
+// 还没长出陆地的沙洲：一整片沙滩，留在水面上。颜色按位置慢慢变，不画格子，一看就知道这儿还不能盖东西；
+// 靠水的一圈是湿沙。不能画成浅水：愿望里有“靠水住”，看着像水却不算水，玩家会白盖
 export function buildZoneSand(world, zone) {
+  const TOP = -0.06;
   const g = new Geo();
+  const dry = [new THREE.Color(C.sandA), new THREE.Color(C.sandB)];
+  const wet = new THREE.Color(C.sandWet);
+  const isSea = (x, z) => {
+    const c = world.cell(x, z);
+    return !c || c.water;
+  };
+  // 大块的深浅：隔两格多取一个随机数，中间平滑过渡
+  const tone = (px, pz) => {
+    const u = px / 2.3;
+    const v = pz / 2.3;
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    const ease = (k) => k * k * (3 - 2 * k);
+    const fx = ease(u - i);
+    const fz = ease(v - j);
+    const at = (a, b) => rand01(i + a + 9, j + b + 9, 77);
+    return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fz) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fz;
+  };
+  const span = (k) => (k === 0 ? [-1, 0] : k === 1 ? [0] : [0, 1]);
   eachCell(world, zone, (x, z) => {
     const cx = wx(x);
     const cz = wx(z);
-    g.box(1, 0.44, 1, cx, -0.5, cz, (x + z) % 2 ? C.sandA : C.sandB);
-    const r = rand01(x, z, 5);
-    if (r < 0.12) {
-      g.ball(0.07 + r * 0.5, cx + (rand01(x, z, 6) - 0.5) * 0.5, -0.05, cz + (rand01(x, z, 7) - 0.5) * 0.5, C.rock, 0);
-    } else if (r < 0.2) {
-      // 一小丛滩草
-      const ox = cx + (rand01(x, z, 6) - 0.5) * 0.5;
-      const oz = cz + (rand01(x, z, 7) - 0.5) * 0.5;
-      for (let i = 0; i < 3; i++) g.cone(0.025, 0.13, 4, ox + (i - 1) * 0.045, -0.06, oz + (i % 2) * 0.04, C.leafC);
+    // 顶面分成四小块，九个顶点各有各的颜色
+    const pt = (i, j) => {
+      const px = cx + (i - 1) / 2;
+      const pz = cz + (j - 1) / 2;
+      const damp = span(i).some((dx) => span(j).some((dz) => isSea(x + dx, z + dz)));
+      const c = dry[0].clone().lerp(dry[1], tone(px, pz));
+      return { p: [px, TOP, pz], c: damp ? c.lerp(wet, 0.9) : c };
+    };
+    for (let i = 0; i < 2; i++) {
+      for (let j = 0; j < 2; j++) {
+        const [a, b, c, d] = [pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1)];
+        for (const v of [a, c, b, a, d, c]) {
+          g.pos.push(...v.p);
+          g.nor.push(0, 1, 0);
+          g.col.push(v.c.r, v.c.g, v.c.b);
+        }
+      }
+    }
+    // 只有靠水的几面看得见侧边
+    for (let d = 0; d < 4; d++) {
+      const { x: dx, z: dz } = DIRS[d];
+      if (!isSea(x + dx, z + dz)) continue;
+      const e = (s, y) => [cx + dx * 0.5 + (dz ? s * 0.5 : 0), y, cz + dz * 0.5 + (dx ? s * 0.5 : 0)];
+      g.quad(e(-1, TOP), e(1, TOP), e(1, -0.5), e(-1, -0.5), C.sandWet, [cx, -0.3, cz]);
+    }
+    const R = (k) => rand01(x, z, k);
+    const at = (k, s = 0.6) => [cx + (R(k) - 0.5) * s, cz + (R(k + 1) - 0.5) * s];
+    // 风吹出来的沙纹：几道略弯的浅印
+    if (R(11) < 0.42) {
+      const [ox, oz] = at(12, 0.5);
+      for (let i = 0; i < 2 + Math.floor(R(14) * 2); i++) {
+        const len = 0.2 + R(15 + i) * 0.16;
+        const pts = [];
+        for (let k = -3; k <= 3; k++) pts.push([ox + (k / 3) * len, oz + i * 0.13 - (k / 3) ** 2 * 0.05]);
+        for (let k = 3; k >= -3; k--) pts.push([ox + (k / 3) * len, oz + i * 0.13 - (k / 3) ** 2 * 0.05 + 0.03 * (1 - Math.abs(k / 3) ** 3)]);
+        for (let k = 0; k < 6; k++) g.flat([pts[k], pts[k + 1], pts[12 - k], pts[13 - k]], TOP + 0.003, C.sandLine);
+      }
+    }
+    // 零碎：礁石、滩草、漂来的木头、贝壳、海星
+    const r = R(5);
+    const [ox, oz] = at(6, 0.5);
+    if (r < 0.06) {
+      g.ball(0.08 + r, ox, -0.04, oz, C.rock, 0);
+      g.ball(0.05, ox + 0.12, -0.05, oz + 0.05, C.rock, 0);
+    } else if (r < 0.15) {
+      for (let i = 0; i < 5; i++) g.spike(ox + (i - 2) * 0.035, TOP, oz + ((i * 2) % 3) * 0.03, 0.016, 0.1 + R(20 + i) * 0.08, i % 2 ? C.leafC : C.tuft, 3, i);
+    } else if (r < 0.19) {
+      g.add(new THREE.CylinderGeometry(0.022, 0.034, 0.42, 6), '#c9ad8a', ox, -0.035, oz, R(8) * 3, 0, Math.PI / 2);
+      g.add(new THREE.CylinderGeometry(0.012, 0.018, 0.16, 5), '#c9ad8a', ox + 0.05, 0, oz + 0.05, R(8) * 3 + 0.8, 0, 1.0);
+    } else if (r < 0.26) {
+      for (let i = 0; i < 2; i++) g.spike(ox + i * 0.11, TOP, oz + i * 0.07, 0.036, 0.024, ['#f6c8bc', '#fff4e4'][i], 6, i);
+    } else if (r < 0.285) {
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * 6.2832 + R(9);
+        g.flat([[ox + Math.cos(a - 0.62) * 0.026, oz + Math.sin(a - 0.62) * 0.026], [ox + Math.cos(a) * 0.075, oz + Math.sin(a) * 0.075], [ox + Math.cos(a + 0.62) * 0.026, oz + Math.sin(a + 0.62) * 0.026], [ox, oz]], TOP + 0.012, '#e8906a');
+      }
     }
   });
   const mesh = new THREE.Mesh(g.build(), mats.solid);

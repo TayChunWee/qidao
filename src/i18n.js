@@ -33,9 +33,23 @@ export function setLang(id) {
   return cur;
 }
 
+// 同一句通用的话，不同的人说起来口气可以不一样：fn 运行期间取文字时，先找键名后面带 @voice 的那一句，没有就用原来的
+let voice = '';
+
+export function inVoice(v, fn) {
+  const was = voice;
+  voice = v || '';
+  try {
+    return fn();
+  } finally {
+    voice = was;
+  }
+}
+
 // 取一句文字。当前语言里没有的键退回中文，中文里也没有就原样返回键名（方便发现漏翻的）
 export function t(key, ...args) {
-  let v = DICT[cur][key];
+  let v = voice ? DICT[cur][`${key}@${voice}`] : undefined;
+  if (v === undefined) v = DICT[cur][key];
   if (v === undefined) v = zh[key];
   if (typeof v === 'function') return v(...args);
   return v === undefined ? key : v;

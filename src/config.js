@@ -8,7 +8,7 @@ export const HALF = BODY / 2;
 export const DAY_LENGTH = 600; // 一昼夜的秒数（十分钟）
 export const SEASON_DAYS = 3; // 一个季节几天。季节：0 春 1 夏 2 秋 3 冬
 // 版本：每次发布到线上时改成当天的日期。显示在"制作与鸣谢"里，也随玩家的反馈一起寄出
-export const VERSION = '2026-12-24';
+export const VERSION = '2026-12-24c';
 export const AUTHOR = 'ovob'; // 作者署名，显示在"制作与鸣谢"最上面
 
 // 方向：0 北(-z) 1 东(+x) 2 南(+z) 3 西(-x)
@@ -94,8 +94,11 @@ export const C = {
   glassNight: '#ffd27c',
   skin: '#f6d2b4',
   straw: '#ecd28c',
-  sandA: '#f3e3b4',
-  sandB: '#ecd9a6',
+  // 沙洲：干沙的两种深浅、靠水的湿沙、风吹出来的沙纹
+  sandA: '#f6e8c2',
+  sandB: '#ecd9aa',
+  sandWet: '#cfba8c',
+  sandLine: '#e3cf9f',
   foam: '#fffdf4',
   fieldSoil: '#b98f66',
   fieldRow: '#a57c56',

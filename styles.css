@@ -24,7 +24,7 @@
   --tool: clamp(46px, 5.4vw, 66px);
   /* 设置面板的宽度和左边那列标签的宽度：各种语言的字数不一样 */
   --set-w: 236px;
-  --set-label: 34px;
+  --set-label: 41px;
   font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 }
 /* 英文和日文各用自己的字体；日文如果落到中文字体上，不少汉字的写法会不对 */
@@ -94,6 +94,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   padding: 16px 28px 30px 16px; overflow-y: auto; scrollbar-width: none;
 }
 #wishes::-webkit-scrollbar { display: none; }
+/* 下面还有卡片没露出来：贴着底边的一颗小箭头。自己不占地方，也就不影响卡片的排列 */
+.wish-more { display: none; position: sticky; bottom: -26px; order: 9; flex: none; align-self: flex-start; z-index: 1; width: 32px; height: 18px; margin: -26px 0 0 calc(var(--wish-w) / 2 - 16px); border-radius: 9px; color: var(--ink-soft); background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(90, 60, 40, 0.22); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+.wish-more.show { opacity: 1; pointer-events: auto; }
+.wish-more i { display: grid; place-items: center; height: 100%; transform: rotate(90deg); }
+.wish-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (min-width: 701px) and (min-height: 501px) { .wish-more { display: block; } }
 
 .arrival {
   display: none; flex: none; order: 3; align-self: flex-start; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 14px;
@@ -105,7 +111,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .arrival.coming span { color: var(--good); animation: pulse 1.4s ease-in-out infinite; }
 .arrival.coming span::after { content: "…"; }
 /* 居民数这一颗同时是图鉴的入口：前面一本小册子；图鉴里新点亮了人时描一圈金边，打开看过就收起 */
-.arrival { cursor: pointer; pointer-events: auto; }
+.arrival { cursor: pointer; pointer-events: auto; text-align: left; }
 .arrival .al-ico { flex: none; width: 15px; height: 15px; margin-right: -3px; color: var(--accent-ink); }
 .arrival .al-ico svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .arrival.fresh { box-shadow: 0 0 0 2px var(--gold); animation: fresh 1.3s ease-in-out infinite; }
@@ -230,8 +236,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 #levelup.show .lu-card { animation: lu-in 0.7s var(--spring); }
 @keyframes lu-in { from { transform: translateY(24px) scale(0.86); opacity: 0; } }
 .lu-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.2em; color: var(--accent-ink); }
-.lu-card h2 { font-size: 24px; font-weight: 800; letter-spacing: 0.08em; color: var(--ink); margin: 0 0 4px; }
+.lu-card h2 { text-wrap: balance; font-size: 24px; font-weight: 800; letter-spacing: 0.08em; color: var(--ink); margin: 0 0 4px; }
 .lu-card ul { list-style: none; font-size: 13px; color: var(--ink); display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; max-width: 460px; }
+.lu-card li { text-wrap: balance; }
 .lu-card li { padding: 1px 0; }
 
 /* ---------- 右上角 ---------- */
@@ -511,6 +518,9 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .pf-body dt { color: var(--ink-soft); white-space: nowrap; }
 .pf-body blockquote { padding-left: 12px; border-left: 3px solid rgba(var(--tint-rgb), 0.2); }
 .pf-hint { margin-top: 9px; font-size: 12.5px; color: var(--ink-soft); }
+.pf-deeds { display: flex; flex-direction: column; gap: 2px; list-style: none; }
+.pf-deeds li { position: relative; padding-left: 19px; }
+.pf-deeds li::before { content: ''; position: absolute; left: 4px; top: 0.62em; width: 7px; height: 7px; border-radius: 2px; background: #f2c261; transform: rotate(45deg); }
 .pf-one { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
 
 /* 书外面的按钮：右上角合上书，底下一排翻页 */
@@ -643,18 +653,18 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 }
 .tool[hidden] { display: none; }
 .tool .need { display: none; }
-/* 还没解锁的模块：灰掉，中间标出需要的繁荣度 */
-.tool.locked img { filter: grayscale(1) opacity(0.32); }
+/* 还没解锁的模块：灰掉，右上角标出几级解锁；样子要看得出来，才知道往后有什么 */
+.tool.locked img { filter: grayscale(0.85) opacity(0.5); }
 .tool.locked .key { visibility: hidden; }
 /* 一页里第十个以后的没有数字键 */
 .tool .key:empty { display: none; }
 .tool.locked .name { color: var(--ink-soft); }
 .tool.locked .need {
-  position: absolute; left: 50%; top: calc(var(--tool) * 0.26); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 2px; padding: 1px 7px 1px 5px; border-radius: 10px;
-  background: rgba(90, 70, 60, 0.82); color: #fff8ec; font-size: 11px; font-weight: 700; white-space: nowrap;
+  position: absolute; right: 1px; top: 1px;
+  display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; border-radius: 8px;
+  background: rgba(90, 70, 60, 0.86); color: #fff8ec; font-size: 10px; line-height: 15px; font-weight: 700; white-space: nowrap;
 }
-.tool.locked .need svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.tool.locked .need svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .tool.locked .need em { font-style: normal; }
 .tool.locked:hover img { transform: none; }
 .tool.fresh { box-shadow: 0 0 0 2px var(--gold); animation: fresh 1.3s ease-in-out infinite; }
@@ -755,6 +765,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 .tag.near .avatar { transform: scale(1.1); }
 .tag b { display: none; padding: 2px 9px; border-radius: 11px; background: rgb(var(--paper-rgb)); box-shadow: 0 3px 10px rgba(90, 60, 40, 0.2); font-size: 12px; white-space: nowrap; }
 .tag.near b { display: block; }
+.tag b i { margin-left: 7px; font-style: normal; font-weight: 400; font-size: 11px; color: var(--ink-soft); }
 .wish.peek { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
 
 /* 旅客的卡片：青绿色的细边、头像外面一圈青绿（手机上卡片只剩头像，靠这一圈认），只有两个心愿所以只留两颗圆点 */
@@ -785,33 +796,57 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 /* ---------- 开始画面 ---------- */
 
 #start {
-  --ink: #5a4a40; --ink-soft: #74645a; color: var(--ink);
-  position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: grid; place-items: center;
-  background: radial-gradient(ellipse at 50% 40%, rgba(255, 246, 228, 0.5), rgba(255, 232, 205, 0.82));
-  -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
-  transition: opacity 0.7s, visibility 0.7s;
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+  padding: max(5.5vh, 18px) 16px max(4.5vh, 14px); text-align: center; color: var(--ink);
+  /* 只在标题和按钮后面垫一层雾，中间留给岛 */
+  background:
+    linear-gradient(rgba(var(--paper-rgb), 0.94), rgba(var(--paper-rgb), 0.72) 17%, rgba(var(--paper-rgb), 0) 46%),
+    linear-gradient(to top, rgba(var(--paper-rgb), 0.86), rgba(var(--paper-rgb), 0.5) 13%, rgba(var(--paper-rgb), 0) 32%);
+  transition: opacity 0.9s, visibility 0.9s;
 }
+/* 整片的雾：岛还没准备好、或者正在换岛的时候盖住 */
+#start::before { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgb(var(--paper-rgb)); transition: opacity 0.6s; }
+#start.clear::before { opacity: 0; transition: opacity 1.4s; }
+#start > * { position: relative; transition: opacity 0.35s; }
+#start.cover > :not(.start-line), #start.fold > :not(.start-line) { opacity: 0; pointer-events: none; }
 #start.gone { opacity: 0; visibility: hidden; pointer-events: none; }
-.start-card { text-align: center; animation: float 5s ease-in-out infinite; }
-@keyframes float { 50% { transform: translateY(-6px); } }
-.start-card h1 { font-size: clamp(54px, 9vw, 92px); letter-spacing: 0.18em; margin-right: -0.18em; font-weight: 800; color: #6b5345; text-shadow: 0 4px 0 rgba(255, 255, 255, 0.7); }
-.start-card .sub { font-size: 16px; letter-spacing: 0.3em; margin-right: -0.3em; color: var(--ink-soft); margin-top: 4px; }
+/* 开始之前只看标题和岛，游戏里的按钮、卡片先不出来 */
+#ui { transition: opacity 0.8s; }
+body.titled #ui { opacity: 0; visibility: hidden; }
+.start-top h1 { font-size: clamp(46px, 13vh, 104px); line-height: 1.15; letter-spacing: 0.18em; margin-right: -0.18em; font-weight: 800; color: var(--ink); text-shadow: 0 0 24px rgba(var(--paper-rgb), 0.9); }
+/* 英文、日文标题下面的读音，中文是空的 */
+.start-top .roman { margin: 0 -0.32em 4px 0; font-size: 16px; font-weight: 700; letter-spacing: 0.32em; color: var(--ink-soft); }
+.start-top .roman:empty { display: none; }
+.start-top .sub { font-size: 16px; letter-spacing: 0.3em; margin-right: -0.3em; color: var(--ink-soft); margin-top: 2px; }
+#start .start-line { position: absolute; left: 24px; right: 24px; top: 46%; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: 0.08em; opacity: 0; pointer-events: none; transition: opacity 0.5s 0.25s; text-wrap: balance; }
+#start.cover .start-line, #start.fold .start-line { opacity: 1; }
+#start.hush .start-line { opacity: 0; transition: opacity 0.35s; }
+#start.fold .start-line { top: max(9vh, 40px); }
 #btn-start {
-  margin-top: 36px; padding: 14px 44px; border-radius: 26px; font-size: 18px; font-weight: 700; letter-spacing: 0.1em;
+  padding: 14px 46px; border-radius: 26px; font-size: 18px; font-weight: 700; letter-spacing: 0.1em;
   background: var(--accent-btn); color: #fff; box-shadow: 0 5px 0 var(--accent-btn-deep), 0 14px 26px rgba(214, 111, 87, 0.35);
   transition: transform 0.2s var(--spring), box-shadow 0.2s;
 }
 #btn-start:hover { transform: translateY(-3px) scale(1.03); }
 #btn-start:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--accent-deep); }
-.start-card .tip { margin-top: 18px; font-size: 12px; color: var(--ink-soft); }
+/* 提示和语言排在一行：按钮能放低些，不压着岛的南边 */
+.start-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 14px; margin-top: 16px; }
+.start-row .tip { font-size: 12px; color: var(--ink-soft); }
 #btn-start:empty { visibility: hidden; }
-:lang(en) .start-card .sub { letter-spacing: 0.06em; margin-right: 0; }
-:lang(ja) .start-card .sub { letter-spacing: 0.14em; margin-right: -0.14em; }
+/* 横着拿的手机：标题和按钮都收小，给岛让地方 */
+@media (max-height: 460px) {
+  .start-top .roman { font-size: 12px; margin-bottom: 0; }
+  .start-top .sub { font-size: 13px; }
+  #btn-start { padding: 8px 38px; border-radius: 20px; font-size: 16px; }
+  .start-row { margin-top: 11px; }
+}
+:lang(en) .start-top .sub { letter-spacing: 0.06em; margin-right: 0; }
+:lang(ja) .start-top .sub { letter-spacing: 0.14em; margin-right: -0.14em; }
 :lang(en) #btn-start { letter-spacing: 0.03em; }
-.langs { margin-top: 14px; display: flex; justify-content: center; gap: 4px; }
+.langs { display: flex; justify-content: center; gap: 4px; }
 .langs button { padding: 3px 12px; border-radius: 11px; font-size: 12px; color: var(--ink-soft); transition: background 0.15s, color 0.15s; }
-.langs button:hover { background: rgba(255, 255, 255, 0.5); color: var(--ink); }
-.langs button.on { background: rgba(255, 255, 255, 0.75); color: var(--ink); font-weight: 700; }
+.langs button:hover { background: rgba(var(--tint-rgb), 0.08); color: var(--ink); }
+.langs button.on { background: rgba(var(--tint-rgb), 0.12); color: var(--ink); font-weight: 700; }
 
 /* 手机横着拿：浏览器的地址栏和底栏一占，小岛几乎看不见。盖一张提示，两颗按钮：
    “切换竖屏”由 ui.js 试着进全屏并把方向锁成竖的（锁不了的浏览器改说请手动竖过来）；
@@ -992,7 +1027,7 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
 
   /* 工具栏：模块可以左右滑，搬动、拆除、撤销、重做固定在右边排成两行 */
   #toolbar-wrap { bottom: 8px; padding: 0 8px; gap: 5px; }
-  .tab { padding: 5px 18px; }
+  .tab { padding: 5px 18px; white-space: nowrap; }
   #toolbar { width: 100%; max-width: 620px; align-items: center; gap: 0; padding: 6px 8px; border-radius: 22px; }
   #tool-list { flex: 1; min-width: 0; align-items: flex-end; gap: 2px; padding: 8px 4px 3px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #tool-list::-webkit-scrollbar { display: none; }
@@ -1002,7 +1037,10 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   :lang(en) .tool .name, :lang(ja) .tool .name { font-size: 10px; letter-spacing: -0.04em; }
   .tb-sep { margin: 4px 7px; }
   #acts { display: grid; grid-template-columns: 40px; gap: 2px; }
-  .tool.act[data-id="undo"], .tool.act[data-id="redo"] { display: none; }
+  /* 手机上不常驻撤销、重做；用鼠标的（矮屏笔记本、窄窗口）照样有，四颗排成两列 */
+  body.touch .tool.act[data-id="undo"], body.touch .tool.act[data-id="redo"] { display: none; }
+  body:not(.touch) #acts { grid-template-columns: 40px 40px; }
+  .tool.act .key { display: none; }
   .tool.act { width: 40px; padding: 3px 0 2px; border-radius: 12px; }
   .tool.act .glyph { width: 100%; height: 20px; }
   .tool.act svg { width: 19px; height: 19px; }
@@ -1072,7 +1110,6 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   /* 输入框放在上半屏，弹出键盘时不会被挡住 */
   #feedback, #backup { top: 8px; transform: translateX(-50%); animation: none; max-height: calc(100% - 16px); }
   #credits, #faq, #reset-ask { max-height: calc(100% - 16px); }
-  .start-card { padding: 0 20px; }
 }
 
 /* 很窄的手机（宽 340 以下）：顶上那一排挤不下，繁荣度只留等级和数字；分页收窄，免得把转镜头的按钮顶出屏幕 */
@@ -1083,14 +1120,16 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
 
 /* 横着拿手机：屏幕矮，头像排进顶上那一排，分页挪到工具栏左边，给中间的小岛腾地方 */
 @media (max-height: 500px) and (min-width: 560px) {
-  #wishes { top: 0; left: 172px; right: 196px; padding: 4px 4px 8px; }
+  /* 右边让出指南针和那排按钮；居民数贴住这一排的右头，头像再多也看得见、点得到 */
+  #wishes { top: 0; left: 172px; right: 252px; padding: 4px 4px 8px; }
+  #wishes .arrival { position: sticky; right: 0; z-index: 1; background: rgb(var(--paper-rgb)); }
   #wish-detail { top: 62px; right: auto; width: 320px; }
   #toolbar-wrap { flex-direction: row; justify-content: center; align-items: center; gap: 8px; }
-  #tabs { flex-direction: column; gap: 5px; }
+  #tabs { flex: none; flex-direction: column; gap: 5px; }
   #toolbar { width: auto; flex: 0 1 620px; min-width: 0; }
   #aimbar { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 6px; }
   #toast { bottom: 150px; }
-  #tutorial { bottom: 104px; }
+  #tutorial { top: 62px; bottom: auto; z-index: 2; }
   #fps { top: 62px; }
   #levelup { padding-top: 64px; }
 }

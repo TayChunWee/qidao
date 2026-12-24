@@ -296,7 +296,7 @@ export class Visitors {
     if (r && r.home) {
       const p = g.view.cellCenter(r.home.x, r.home.z);
       g.view.focusOn(p.x, p.z);
-      g.view.ping(r.home.x, r.home.z, r.home.level);
+      g.view.ping(r.home);
     } else {
       g.view.focusOn(v.fig.pos.x, v.fig.pos.z);
     }
@@ -313,7 +313,7 @@ export class Visitors {
     this.guests.forEach((v, i) => {
       const r = this.results[i];
       const home = r ? r.home : null;
-      v.fig.update(dt, g.world, g.t, { tier: home ? 1 : 0, home, spot: null });
+      v.fig.update(dt, g.world, g.t, { tier: home ? 1 : 0, home, spot: null }, { night: g.view.night, az: g.view.az });
       const text = g.started ? v.fig.speaking : null;
       if (text) {
         const p = g.view.project(v.fig.anchor());

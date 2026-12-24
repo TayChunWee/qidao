@@ -1,9 +1,10 @@
 // 中文文字表。其他语言缺了哪一句，都会退回到这里。
 const DIR = ['北', '东', '南', '西'];
-const CN = ['零', '一', '二', '三', '四', '五'];
+const CN = ['零', '一', '二', '三', '四', '五']; // 第几层
+const NUM = ['零', '一', '两', '三', '四', '五']; // 多少个：量词前面说“两”，不说“二”
 const COLOR = ['白', '红', '黄', '绿', '蓝', '紫'];
 // "几格内"的说法。格数按周围一圈一圈算，斜着的也算一格。
-const within = (r) => `${['零', '一', '两', '三', '四', '五'][r]}格内`;
+const within = (r) => `${NUM[r]}格内`;
 
 const NAME = {
   room: '房间',
@@ -176,9 +177,12 @@ const BIO = {
 const dict = {
   title: '栖岛',
   logo: '栖岛',
+  'logo.roman': '', // 标题下面的读音，中文不用写
   'start.sub': '一座慢慢盖起来的小岛',
   'start.btn': '开始建造',
   'start.tip': '建议打开声音',
+  // 头一次来的玩家按下开始，从那座住满人的岛换到自己的沙洲时写的一句
+  'start.first': '住满以后，就是那样。现在，从这几棵树开始。',
   fatal: (msg) => `游戏没能启动。\n${msg}`,
 
   // ---------- 顶部和设置 ----------
@@ -191,6 +195,7 @@ const dict = {
   'top.tags': '住户标签：在每座房子上显示住的是谁',
   'set.music': '音乐',
   'set.track': '曲目',
+  'set.ambient': '环境声',
   'set.sfx': '音效',
   'set.fps': '帧率',
   'set.lang': '语言',
@@ -221,6 +226,9 @@ const dict = {
   'bk.title': '存档备份',
   'bk.out': '导出',
   'bk.in': '导入',
+  'bk.old': '没读出来的',
+  'bk.oldGo': '取出那份存档',
+  'bk.oldNote': '这是上次没能读出来的存档，原样留着。请先复制到别处收好，再到设置里发一条反馈、留下邮箱，说有一份存档读不出来（内容太长，不用贴进反馈里），会回信告诉你怎么发过来。',
   'bk.outNote': '下面这段文字就是你的小岛。复制后存到别处（比如发给自己），换手机、换浏览器或清了缓存时，用“导入”把它贴回来。',
   'bk.inNote': '把之前导出的文字贴到下面。导入后，这台设备上现在的小岛会被换掉，不能撤销。',
   'bk.paste': '把存档文字粘贴到这里',
@@ -244,7 +252,7 @@ const dict = {
     ['存档存在哪里？会不会丢？', '存档只存在你现在用的这个浏览器里，不会上传到任何地方。清除浏览器数据、用无痕模式、换浏览器或换设备，都看不到原来的小岛。在聊天 App 里打开和在浏览器里打开，也是两份互不相通的存档。\n保险的做法：“设置 › 存档备份 › 导出”，把那段文字存到别处。'],
     ['换手机或换浏览器，怎么把小岛带过去？', '在原来的设备上点“设置 › 存档备份 › 导出 › 复制”，把那段文字发给自己。在新设备上打开游戏，到“设置 › 存档备份 › 导入”里贴进去，按“读取”，看一眼读到的内容，再按一次确认。'],
     ['画面卡，或者手机发烫', '在设置里把“画质”调到低或中，把“帧率”调到 30 或 60。关掉别的标签页和后台 App 也有帮助。\n电脑有独立显卡的话，浏览器可能跑在集成显卡上：在 Windows 的“设置 › 系统 › 屏幕 › 显示卡（图形）”里，把浏览器设成“高性能”。'],
-    ['没有声音', '浏览器要等你点过一次画面才允许出声，所以点了“开始”才有音乐。再检查设置里“音乐”“音效”的音量和手机的媒体音量。iPhone 侧面的静音开关打开时，游戏也可能没有声音。'],
+    ['没有声音', '浏览器要等你点过一次画面才允许出声，所以点了“开始”才有音乐。再检查设置里“音乐”“环境声”“音效”的音量和手机的媒体音量。iPhone 侧面的静音开关打开时，游戏也可能没有声音。'],
     ['新居民什么时候来？', '岛上每个人都有了住处，新居民才会来。能住多少人随小岛等级增加，“居民 n / m”那里看得到现在的情况。提示没有合适的空地时，多留一些空地，或者先盖几间空房间。'],
     ['小岛等级会掉吗？', '不会。繁荣度降下去时等级保持不变，补回来以后接着往上升。'],
     ['旅客怎么才会来？', '需要三样：一座灯塔（外面的船才找得到小岛）、一间民宿、一个靠海的码头。都有了以后，过一阵就会有船载着旅客来。'],
@@ -311,6 +319,7 @@ const dict = {
   'reward.stage': (s) => ['', '小岛向东长出一片新陆地', '小岛向北长出一片新陆地', '小岛向西、向南长出一大片新陆地'][s],
   'reward.unlock': (names) => `新模块：${names.join('、')}`,
   'reward.cap': (n) => `能住下 ${n} 位居民`,
+  'reward.rumor': (title) => `听说有位${title}在打听这座岛`,
 
   // ---------- 工具栏 ----------
   'tab.build': '建筑',
@@ -345,6 +354,7 @@ const dict = {
   'wish.bonusDone': '新想法实现了',
   'preview.up': (tier) => `放在这里会变成「${tier}」`,
   'preview.down': (tier) => `放在这里会降到「${tier}」`,
+  'preview.love': '看样子会很喜欢',
   'preview.bonusUp': '放在这里能实现新想法',
   'preview.bonusDown': '放在这里新想法会落空',
   'arrival.count': (n, max) => `居民 ${n} / ${max}`,
@@ -398,7 +408,7 @@ const dict = {
   'save.fail': '这个浏览器没让游戏存档（可能是存储满了，或者禁用了）。可以接着玩，但关掉页面进度就没了，先导出一份备份吧。',
   'save.other': '这座小岛在另一个页面里接着玩过了。这一页不再存档，免得盖掉那边的进度。',
   'save.reload': '读取最新进度',
-  'save.broken': '上次的存档没能读出来，所以先开了一座新岛。原来的存档已经另外留了一份，没有删掉。需要帮忙的话，可以在设置里发反馈。',
+  'save.broken': '上次的存档没能读出来，所以先开了一座新岛。原来的存档已经另外留了一份，没有删掉，可以从“存档备份”里取出来。',
   'save.stuck': '上次的存档没能读出来，浏览器的存储又满了，所以这一页不会存档，原来的存档也没有动。想留住现在这座新岛，请先导出备份。',
   'save.newer': '这份存档是更新版本的游戏存的，这一页的游戏太旧，读不了。请刷新页面；在那之前这一页不会存档，原来的进度还在。',
   'toast.albumFull': '图鉴集齐了：所有人都来过这座岛了！',
@@ -431,6 +441,7 @@ const dict = {
   'al.sec.mood': '性子',
   'al.sec.wish': '心愿',
   'al.sec.say': (tier) => `近况 · ${tier}`,
+  'al.sec.deeds': '实现过的想法',
   'al.offBio': '还没见过这个人。',
   'al.home.balcony': '带阳台的房间',
   'al.home.ground': '底层的房间',
@@ -454,14 +465,17 @@ const dict = {
   'toast.tagsOn': '住户标签：开',
   'toast.tagsOff': '住户标签：关',
   'toast.arrive': (name) => `新居民：${name} 来到了岛上`,
+  'toast.yard': '围出了一个院子，彩旗挂起来了',
   'toast.idea': (name) => `${name}有了一个新想法`,
   'toast.locked': (lv, need, name) => `小岛到 ${lv} 级（繁荣度 ${need}）才能解锁「${name}」`,
   'toast.removed': '拆掉了',
+  'toast.housed': (name) => `${name}住下来了`,
   'toast.tier': (name, tier) => `${name}：${tier}`,
   'toast.bonusDone': (name) => `${name}的新想法实现了`,
   'toast.selected': '圈好了。拖动来搬、按 R 转向，摆好后按 Enter 或点「确定」才生效',
   'hint.nothing': '这里没有东西可拆',
   'hint.facing': (d) => `朝${DIR[d]}`,
+  'hint.paintNow': (name) => `现在是${name}`,
   'hint.floor': (n) => `第 ${n} 层`,
   'hint.pendBad': '这里放不下 · 拖到别处或转个方向，Esc 取消',
   'hint.confirm': '按 Enter 确定 · Esc 取消',
@@ -489,6 +503,17 @@ const dict = {
   'hint.box': '按住拖动，圈出要搬的一块',
   'hint.moveOrRotate': '拖动搬走 · 按 R 旋转',
   'res.oops': '哎呀！',
+  // 点到居民时的闲聊，看时辰（dawn、day、dusk、night）、天气（rain、snow）和季节（s0 春 … s3 冬）挑一句
+  'talk.dawn': ['早啊，今天也早起了。', '刚出门，露水还没干呢。'],
+  'talk.day': ['出来走走，晒晒太阳。', '这条路走过好多遍，还是喜欢。', '你忙你的，我就随便转转。'],
+  'talk.dusk': ['你看，云都烧红了。', '天快黑了，晚饭吃什么好呢？'],
+  'talk.night': ['提着灯笼走夜路，心里踏实。', '夜里的海浪声，比白天听得清楚。'],
+  'talk.rain': ['毛毛雨，不打伞也没事。', '下雨天，屋檐滴滴答答的，好听。'],
+  'talk.snow': ['踩上去咯吱咯吱的，你听。', '手有点冷，心里倒是暖的。'],
+  'talk.s0': ['花都开了，走到哪儿都是香的。', '春天的风，软软的。'],
+  'talk.s1': ['天热，找个树荫站一会儿。', '海风一吹，就没那么热了。'],
+  'talk.s2': ['叶子黄了，风一吹就落下来。', '秋天的天，看着特别高。'],
+  'talk.s3': ['天冷了，出门多穿一件。', '呼一口气，都是白的。'],
 
   // ---------- 为什么放不下 ----------
   'why.offIsland': '这里已经出岛了',
@@ -524,7 +549,7 @@ const dict = {
   'why.terraceRoom': '露台要盖在房间或民宿的顶上',
   'why.innTop': '民宿上面只能再盖露台',
   'why.innBase': '民宿要盖在地面，或者房间、小店的楼上',
-  'why.innMax': (n) => `岛上最多${CN[n]}间民宿`,
+  'why.innMax': (n) => `岛上最多${NUM[n]}间民宿`,
   'why.strand': '拆了它，外面的小桥或水上小屋就悬空了，先拆外面的',
 
   // ---------- 愿望：住处 ----------
@@ -539,6 +564,7 @@ const dict = {
   'home.stilt': '需要一间水上小屋',
   'need.taken': '合适的住处已经有人住了，需要再盖一处',
   'say.taken': '我看中的地方已经有人住了。',
+  'need.more': '房子都有人住了，还要再盖一处',
   'need.almost': '好像还缺点什么……',
   'need.happy': '心满意足',
 
@@ -556,19 +582,19 @@ const dict = {
   'c.minLevel.say': '再高一点就好了。',
   'c.topFloor.need': '想住在最顶上那一层',
   'c.topFloor.say': '楼上还压着一层，我想住最顶上。',
-  'c.height.need': (k) => `塔楼要有${CN[k]}层高`,
+  'c.height.need': (k) => `塔楼要有${NUM[k]}层高`,
   'c.height.say': '塔还不够高。',
   'c.tallest.need': (r) => `想比${within(r)}的建筑都高`,
   'c.tallest.say': '旁边有楼比我这儿还高。',
-  'c.gardens.need': (n) => (n === 1 ? '房子旁边要有花园' : `想挨着${CN[n]}块花园`),
+  'c.gardens.need': (n) => (n === 1 ? '房子旁边要有花园' : `想挨着${NUM[n]}块花园`),
   'c.gardens.say': (n) => (n === 1 ? '门口要是有个花园就好了。' : '花园再大一点就好了，再添一块吧。'),
   'c.road.need': '门口想通一条路',
   'c.road.say': '门口要是有条路就方便了。',
-  'c.trees.need': (n, r) => `${within(r)}想有${CN[n]}棵树`,
+  'c.trees.need': (n, r) => `${within(r)}想有${NUM[n]}棵树`,
   'c.trees.say': '周围再多几棵树就好了。',
   'c.water.need': (r) => (r === 1 ? '想紧挨着水边' : `${within(r)}想有水`),
   'c.water.say': '有时候会想听听水声。',
-  'c.dock.need': (r, n) => (n > 1 ? `${within(r)}想有${CN[n]}个码头` : `${within(r)}想有码头`),
+  'c.dock.need': (r, n) => (n > 1 ? `${within(r)}想有${NUM[n]}个码头` : `${within(r)}想有码头`),
   'c.dock.say': '离码头再近一点就好了。',
   'c.lamp.need': (r) => (r === 1 ? '想紧挨着一盏灯' : `${within(r)}想有一盏灯`),
   'c.lamp.say': '晚上回家有点黑，要是有盏灯就好了。',
@@ -594,17 +620,17 @@ const dict = {
   'c.roofUnlike.say': '我的屋顶和隔壁一个颜色，一点也不显眼。',
   'c.roofNear.need': (k, r) => `${within(r)}想有一栋${COLOR[k]}顶的房子`,
   'c.roofNear.say': (k) => `要是出门就能看到${COLOR[k]}色的屋顶就好了。`,
-  'c.roofKinds.need': (n, r) => `${within(r)}要有${CN[n]}种颜色的屋顶`,
+  'c.roofKinds.need': (n, r) => `${within(r)}要有${NUM[n]}种颜色的屋顶`,
   'c.roofKinds.say': '望出去屋顶都是一个颜色，想热闹一点。',
   'c.alone.need': '周围一圈不能有别的房子',
   'c.alone.say': '邻居挨得太近了，想清静一点。',
-  'c.fields.need': (n) => (n === 1 ? '房子旁边要有菜地' : `想挨着${CN[n]}块菜地`),
+  'c.fields.need': (n) => (n === 1 ? '房子旁边要有菜地' : `想挨着${NUM[n]}块菜地`),
   'c.fields.say': (n) => (n <= 2 ? '屋旁要有两块地，才种得开。' : '地再多一块就好了。'),
 
   // 个别居民对同一个条件有自己的说法
   'c.deadEnd.need': '想住在路的尽头',
   'c.deadEnd.say': '想让门口的路到我家就到头，别再往别处通。',
-  'c.waterSides.need': (n) => `想${CN[n]}面都是水`,
+  'c.waterSides.need': (n) => `想${NUM[n]}面都是水`,
   'c.waterSides.say': '屋子周围太挤了，想多几面对着水。',
   's.tang.high': '再高一点就好了，阳台装在三层以上，视野才开阔。',
   's.lan.water': '离水太远了，听不见浪声我睡不着。',
@@ -665,12 +691,30 @@ const dict = {
   'bonus.friend.text': (name, r) => `想住在${name}家附近（${within(r)}）`,
   'bonus.friend.say': (name) => `我和${name}很聊得来，想住得近一点。`,
   'bonus.friend.done': (name) => `和${name}做了邻居，串门方便多了。`,
-  'bonus.avoid.text': (name, r) => `想离${name}家远一点（隔${CN[r]}格）`,
+  'bonus.avoid.text': (name, r) => `想离${name}家远一点（隔${NUM[r]}格）`,
   'bonus.avoid.say': (name) => `${name}那边太热闹了，我想住得远一点。`,
   'bonus.avoid.done': '这下清静多了。',
   'bonus.wall.text': (k) => `想把自己家的墙刷成${COLOR[k]}色`,
   'bonus.wall.say': (k) => `最近总觉得，家里的墙要是${COLOR[k]}色的就好了。`,
   'bonus.wall.done': (k) => `墙刷成${COLOR[k]}色了，越看越喜欢！`,
+  'bonus.across.text': (name) => `想和${name}家隔一条路对门`,
+  'bonus.across.say': (name) => `要是和${name}家对门就好了，中间隔一条路，开门就能打招呼。`,
+  'bonus.across.done': (name) => `一开门就看见${name}家了，真好。`,
+  'bonus.share.text': (name, type) => `想和${name}家合用${NOUN[type]}（两家都紧挨着）`,
+  'bonus.share.say': (name, type) => `我和${name}说好了，${NOUN[type]}两家一起用，放在中间最好。`,
+  'bonus.share.done': (name, type) => `这${NOUN[type].slice(1)}，以后就是我和${name}两家的了。`,
+  'bonus.walk.text': (name) => `想从门口顺着路走到${name}家`,
+  'bonus.walk.say': (name) => `想去${name}家串门，可路还没通到那儿。`,
+  'bonus.walk.done': (name) => `路通了！我这就去${name}家坐坐。`,
+  'bonus.face.text': (name, r) => `想和${name}阳台对着阳台（同一层，中间最多空${NUM[r]}格）`,
+  'bonus.face.say': (name) => `要是${name}的阳台正对着我的，早晚都能招招手。`,
+  'bonus.face.done': (name) => `刚才在阳台上，和${name}招过手了！`,
+  'bonus.stack.text': (name) => `想和${name}住在同一栋楼里`,
+  'bonus.stack.say': (name) => `要是和${name}住楼上楼下，喊一声就听得见。`,
+  'bonus.stack.done': (name) => `和${name}住一栋楼，串门都不用出大门。`,
+  'bonus.yard.text': '想住在院子边上（中间是花园、树、水井这类，至少三面有房子）',
+  'bonus.yard.say': '想有个院子，几家人围着住，傍晚都出来坐坐。',
+  'bonus.yard.done': '傍晚往外一坐，左邻右舍都在，这才叫院子。',
   neighbor: '邻居',
 };
 
