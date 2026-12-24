@@ -94,6 +94,7 @@ export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.musicVol = 0.7;
+    this.ambVol = 0.7;
     this.sfxVol = 0.8;
     this.intensity = 0;
     this.bright = 1;
@@ -164,8 +165,10 @@ export class AudioEngine {
     lowCut.connect(air);
     air.connect(this.master);
     this.musicBus = G(this.musicVol, lowCut);
+    // 海浪和雨自己一路：关掉音乐、放自己的歌的时候，海还在响。和音乐走同一道均衡，两根滑杆一样高时比例和原来一样
+    this.ambBus = G(this.ambVol, lowCut);
     this.sfxBus = G(this.sfxVol, this.master);
-    // 合成音乐的各个乐器层都先进这里，放曲目的时候整个关掉；海浪声不经过它，一直都在
+    // 合成音乐的各个乐器层都先进这里，放曲目的时候整个关掉
     this.synthBus = G(0, this.musicBus);
     // 曲目是做好的成品，不再过均衡和压缩，直接输出
     this.fileBus = G(this.musicVol * FILE_LEVEL, ctx.destination);
@@ -216,7 +219,7 @@ export class AudioEngine {
     const seaHp = ctx.createBiquadFilter();
     seaHp.type = 'highpass';
     seaHp.frequency.value = 260;
-    const seaGain = G(0.035, this.musicBus);
+    const seaGain = G(0.035, this.ambBus);
     sea.connect(seaLp);
     seaLp.connect(seaHp);
     seaHp.connect(seaGain);
@@ -253,6 +256,12 @@ export class AudioEngine {
     this.fileBus.gain.setTargetAtTime(v * FILE_LEVEL, this.ctx.currentTime, 0.05);
   }
 
+  // 环境声：海浪和雨
+  setAmbient(v) {
+    this.ambVol = v;
+    if (this.ctx) this.ambBus.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+
   // 背景音乐放什么：'shuffle' 随机轮播、某一首的 id（单曲循环）、'synth' 合成音乐
   setTrack(mode) {
     this.trackMode = mode;
@@ -283,8 +292,7 @@ export class AudioEngine {
     }
   }
 
-  // 细雨声：一层沙沙的底，加一层更细的高频，音量很小、慢慢起伏。和海浪一样走音乐那一路，
-  // 所以它和背景音乐的音量比例是固定的，怎么调音量都不会盖过音乐。第一次下雨时才搭起来
+  // 细雨声：一层沙沙的底，加一层更细的高频，音量很小、慢慢起伏。和海浪一起归"环境声"那根滑杆管。第一次下雨时才搭起来
   setRain(on) {
     this.raining = on;
     if (!this.ctx) return;
@@ -294,7 +302,7 @@ export class AudioEngine {
       if (!on) return;
       const g = (this.rainGain = ctx.createGain());
       g.gain.value = 0;
-      g.connect(this.musicBus);
+      g.connect(this.ambBus);
       const src = ctx.createBufferSource();
       src.buffer = noiseBuffer(ctx, 3, false);
       src.loop = true;
@@ -553,8 +561,9 @@ export class AudioEngine {
     return this.ctx.currentTime + 0.005;
   }
 
-  // 摆放：与音乐同调的拨弦声，连续摆放逐级升高，楼层越高音越高
-  place(level = 0, soft = false) {
+  // 摆放：与音乐同调的拨弦声，连续摆放逐级升高，楼层越高音越高。
+  // fall：东西要落几秒才着地。拨弦跟着手，闷响跟着落地
+  place(level = 0, soft = false, fall = 0) {
     if (!this.ctx) return;
     const ms = performance.now();
     this.combo = ms - this.lastPlace < 1600 ? Math.min(this.combo + 1, 9) : 0;
@@ -567,10 +576,11 @@ export class AudioEngine {
     this.tone(this.sfx, 'triangle', f, t, 0.2 * v, 0.004, 0.32);
     this.tone(this.sfx, 'sine', f * 2, t, 0.07 * v, 0.004, 0.2);
     // 落地的闷响
-    const o = this.tone(this.sfx, 'sine', 150, t, 0.34 * v, 0.004, 0.16);
-    o.frequency.setValueAtTime(150, t);
-    o.frequency.exponentialRampToValueAtTime(52, t + 0.13);
-    this.burst(this.sfx, t, 0.07, 0.07 * v, 'highpass', 1800);
+    const hit = t + fall;
+    const o = this.tone(this.sfx, 'sine', 150, hit, 0.34 * v, 0.004, 0.16);
+    o.frequency.setValueAtTime(150, hit);
+    o.frequency.exponentialRampToValueAtTime(52, hit + 0.13);
+    this.burst(this.sfx, hit, 0.07, 0.07 * v, 'highpass', 1800);
   }
 
   remove() {
@@ -686,6 +696,19 @@ export class AudioEngine {
       const f = this.burst(this.sfx, t + 0.25 + i * 0.3 + Math.random() * 0.1, 0.35, 0.03, 'bandpass', 1400 + Math.random() * 1600);
       f.Q.value = 0.8;
     }
+  }
+
+  // 点到一位居民：短短两三声咿呀，每人的音高不一样
+  hello(seed = 0) {
+    if (!this.ctx) return;
+    const t = this.now;
+    const base = 69 + (seed % 9);
+    [0, 4, 2].slice(0, 2 + (seed % 2)).forEach((k, i) => {
+      const f = mtof(base + k);
+      const o = this.tone(this.sfx, 'triangle', f, t + i * 0.085, 0.085, 0.012, 0.075);
+      o.frequency.setValueAtTime(f * 0.93, t + i * 0.085);
+      o.frequency.linearRampToValueAtTime(f, t + i * 0.085 + 0.05);
+    });
   }
 
   // 居民有了新想法：轻轻的两声

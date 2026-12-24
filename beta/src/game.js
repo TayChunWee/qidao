@@ -1,17 +1,18 @@
 // 把逻辑、画面、声音和界面接在一起：工具、输入、撤销、存档、居民到来、愿望变化、小岛升级。
 import { FPS_CHOICES } from './perf.js';
 import { World, SOLIDS, SOLO, GROUNDS, START_CENTER } from './world.js';
-import { evaluateAll, seekHousing, eligibleIds, makeBonus, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
-import { MODULES, TABS, H, DAY_LENGTH, SEASON_DAYS, SIZE, MAX_LEVEL, PAINTS, VERSION, hash } from './config.js';
-import { t, nameOf, descOf, getLang, setLang } from './i18n.js';
+import { evaluateAll, seekHousing, eligibleIds, makeBonus, bonusInfo, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
+import { MODULES, TABS, H, DAY_LENGTH, SEASON_DAYS, SIZE, MAX_LEVEL, PAINTS, VERSION, hash, DIRS } from './config.js';
+import { t, inVoice, nameOf, descOf, getLang, setLang } from './i18n.js';
 import { LEVELS, MAX_LV, prosperityOf, levelFor, stageFor, unlockedAt, unlockLevel, rewardsOf, expandUnlock } from './progression.js';
 import { thumbParts } from './viewmodel.js';
-import { Resident, arrivalCell, walkable } from './residents.js';
+import { Resident, arrivalCell, walkable, mingle } from './residents.js';
 import { UI } from './ui.js';
 import { TRACKS } from './music.js';
 import { sendFeedback } from './feedback.js';
 import { encodeSave, decodeSave } from './savecode.js';
 import { Visitors, cleanGuests } from './visitors.js';
+import { TitleShow } from './title.js';
 
 // 测试版用自己的一份存档：里面可能有正式版还不认识的新东西，混着用会把正式版那份弄乱。
 // 第一次打开测试版时，从正式版那份抄一份过来接着玩
@@ -20,7 +21,7 @@ const BETA = typeof location !== 'undefined' && location.pathname.includes('/bet
 const SAVE_KEY = BETA ? 'qidao-save-beta' : MAIN_SAVE_KEY;
 const BETA_MARK = 'qidao-save-beta-init';
 const BROKEN_KEY = `${SAVE_KEY}-broken`; // 读不出来的存档，原文另存在这里
-const SAVE_V = 6; // 4：建筑有了墙色和顶色；5：有了小桥、露台、水上小屋这些新组件，旧版本读不了；6：有了民宿和旅客
+const SAVE_V = 7; // 4：建筑有了墙色和顶色；5：有了小桥、露台、水上小屋这些新组件，旧版本读不了；6：有了民宿和旅客；7：新想法多了几种，实现过的也记着
 // 换季：新季节头一天开头的这一段（一天的几分之几，约一分钟）里，颜色从上一季一步步变过来
 const TURN = 0.1;
 const TURN_STEPS = 8;
@@ -62,6 +63,16 @@ function cleanLog(raw, level) {
 // 有一处看不懂就整份不要。返回的是可以直接存进浏览器的存档
 const HOME_KEY = /^\d{1,2},\d{1,2},\d$/; // 住处写成 x,z,第几层
 const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
+// 新想法（种类见 wishes.js）：只收认识的种类，而且该有的几项都对得上
+function cleanBonus(b) {
+  if (!b || typeof b !== 'object') return null;
+  if (b.k === 'near') return own(MOD, b.type) && Number.isInteger(b.r) && b.r > 0 && b.r < 9 ? { k: 'near', type: b.type, r: b.r } : null;
+  if (b.k === 'wall') return PAINTS.includes(b.c) ? { k: 'wall', c: b.c } : null;
+  if (b.k === 'yard') return { k: 'yard' };
+  if (!own(ARCHETYPES, b.id)) return null;
+  if (b.k === 'share') return own(MOD, b.type) ? { k: 'share', id: b.id, type: b.type } : null;
+  return ['across', 'walk', 'face', 'stack', 'friend', 'avoid'].includes(b.k) ? { k: b.k, id: b.id } : null;
+}
 function cleanSave(raw) {
   const bad = () => {
     throw new Error('bad');
@@ -95,13 +106,10 @@ function cleanSave(raw) {
   for (const r of raw.roster) {
     if (!r || !own(ARCHETYPES, r.id) || seen.has(r.id)) continue;
     seen.add(r.id);
-    const b = r.bonus;
-    let bonus = null;
-    if (b && (b.k === 'friend' || b.k === 'avoid') && own(ARCHETYPES, b.id)) bonus = { k: b.k, id: b.id };
-    else if (b && b.k === 'near' && own(MOD, b.type) && Number.isInteger(b.r) && b.r > 0 && b.r < 9) bonus = { k: 'near', type: b.type, r: b.r };
-    else if (b && b.k === 'wall' && PAINTS.includes(b.c)) bonus = { k: 'wall', c: b.c };
+    const bonus = cleanBonus(r.bonus);
+    const past = Array.isArray(r.past) ? r.past.slice(0, IDEA_MAX).map(cleanBonus).filter(Boolean) : [];
     const home = typeof r.home === 'string' && HOME_KEY.test(r.home) ? r.home : null;
-    roster.push({ id: r.id, bonus, home, happy: Number.isFinite(r.happy) && r.happy > 0 ? Math.min(r.happy, 1e6) : 0 });
+    roster.push({ id: r.id, bonus, done: !!bonus && r.done === true, past, home, happy: Number.isFinite(r.happy) && r.happy > 0 ? Math.min(r.happy, 1e6) : 0 });
   }
   const day = Number.isInteger(raw.day) && raw.day > 0 && raw.day < 1e7 ? raw.day : 0;
   const guests = cleanGuests(
@@ -136,6 +144,16 @@ const ARRIVE_DELAY = 8; // 所有人都住下之后，过多少秒来下一位
 const TAG_GAP = 32; // 楼上楼下两个住户标签之间至少隔多远（像素）
 const IDEA_DELAY = 45; // 居民住得满意多少秒之后，会冒出一个新想法
 const IDEA_GAP = 20; // 两个新想法之间至少隔多少秒
+const TITLE_LIFT = 0.05; // 开始画面上，岛往下让屏高的几成
+
+// 新的小岛从几点开始：午后一点多。盖下头几间房的工夫，正好赶上日落和头一回亮灯；
+// 从早上开始的话要等四分多钟，只玩一会儿的人根本看不到
+const START_T = 0.32;
+// 小岛满级以后，想法实现了的人隔这么多秒还会再有下一个；每人最多攒这么多个。
+// 满级之前每人只有一个：再多，繁荣度就涨得太快，升级的节奏会乱
+const IDEA_AGAIN = 200;
+const IDEA_OPEN = 5; // 满级以后，全岛还没实现的新想法有这么多，就先不冒下一个
+const IDEA_MAX = 12;
 const SEEK_MS = 4; // 找新居民时每帧最多算几毫秒，算不完下一帧接着算
 const TAP_HINTS = 3; // 手机上头几次摆放写出“再点一次放下”，之后不再占地方
 // 把一个矩形和里面的点顺时针转 90°（取整的规矩和 world.rotatePairs 一样，连转四次回到原处）
@@ -166,7 +184,7 @@ export class Game {
     this.rotOverride = false;
     this.undoStack = [];
     this.redoStack = [];
-    this.t = 0.1;
+    this.t = START_T;
     this.day = 0; // 过了几天。季节按它算
     this.turnDay = -1; // 在哪一天换的季（只有玩着玩着自然换季才慢慢变色，读档和手动切换都是直接换好）
     this.seasonKey = '';
@@ -207,19 +225,22 @@ export class Game {
     this.done = false;
 
     // track：背景音乐的放法（'shuffle' 随机轮播、某一首的 id、'synth' 合成音乐）；lang：没选过语言时是 null，跟着浏览器走
-    this.settings = { music: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1, tapHints: 0 };
+    this.settings = { music: 0.7, ambient: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1, tapHints: 0 };
     try {
       // 只收认识的项，而且种类要对得上（lang 没选过时是 null）：坏了一项不连累别的
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
       for (const [k, v] of Object.entries(this.settings)) {
         if (k in saved && (typeof saved[k] === typeof v || (v === null && typeof saved[k] === 'string'))) this.settings[k] = saved[k];
       }
+      // 海浪和雨以前跟着音乐的音量走：头一次分开时照旧
+      if (!('ambient' in saved)) this.settings.ambient = this.settings.music;
     } catch (e) {
       /* 读不到设置就用默认值 */
     }
     // 语言要在搭界面之前定下来
     setLang(this.settings.lang || getLang());
     audio.musicVol = this.settings.music;
+    audio.ambVol = this.settings.ambient;
     audio.sfxVol = this.settings.sfx;
     if (!['shuffle', 'synth'].includes(this.settings.track) && !TRACKS.some((k) => k.id === this.settings.track)) this.settings.track = 'shuffle';
     audio.trackMode = this.settings.track;
@@ -239,6 +260,11 @@ export class Game {
       setMusic: (v) => {
         this.audio.setMusic(v);
         this.settings.music = v;
+        this.saveSettings();
+      },
+      setAmbient: (v) => {
+        this.audio.setAmbient(v);
+        this.settings.ambient = v;
         this.saveSettings();
       },
       setSfx: (v) => {
@@ -319,7 +345,7 @@ export class Game {
       albumData: () => this.albumData(),
       pageSound: () => this.audio.page(),
     });
-    this.ui.setVolumes(this.settings.music, this.settings.sfx);
+    this.ui.setVolumes(this.settings.music, this.settings.ambient, this.settings.sfx);
     this.ui.setTrack(this.settings.track);
     this.ui.setFpsChoice(this.settings.fps, this.settings.showFps);
     this.ui.setThemeMode(this.settings.theme);
@@ -339,9 +365,9 @@ export class Game {
     const saved = save ? save.roster.filter((r) => r && own(ARCHETYPES, r.id)) : [];
     const list = saved.length ? saved : FIRST_RESIDENTS.map((id) => ({ id }));
     list.forEach((r, i) => this.addResident(r.id, FIRST_SPOTS[i], false, r));
-    // 存档里如果有和愿望互相打架的新想法，去掉，让这位居民过一会儿换一个
+    // 存档里如果有和愿望互相打架的新想法，去掉，让这位居民过一会儿换一个（已经实现过的不动）
     for (const r of this.roster) {
-      if (bonusConflicts(this.roster, r)) {
+      if (!r.done && bonusConflicts(this.roster, r)) {
         r.bonus = null;
         r.happy = IDEA_DELAY - 10;
       }
@@ -356,7 +382,9 @@ export class Game {
     this.unlocked = unlockedAt(this.level);
     this.refreshSeason(); // 先把季节的颜色定好，下面盖出来的陆地和树才是对的
     this.view.setWorld(this.world);
-    this.view.sync(this.world, this.ctx(), 'init');
+    const ctx = this.ctx();
+    this.yardsSeen = new Set(ctx.yards); // 已经说过的院子，存档里就有的不再说
+    this.view.sync(this.world, ctx, 'init');
     this.ui.setThumbs(this.view.makeThumbs(Object.fromEntries(MODULES.map((m) => [m.id, thumbParts(m.id)]))));
     this.ui.setUnlocked(this.unlocked);
     this.ui.setWishes(this.cards());
@@ -369,6 +397,89 @@ export class Game {
     this.aim = null; // 触屏上点了一下、还没确认放下的那个位置
     this.bindInput();
     this.setTouch(!!window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+    this.titleFrame();
+    // 头一次来的等第一帧画出来以后，再去搭那座给他看的岛。存档读不出来的也是老玩家，不给他看：
+    // 自己的岛没了，又见一座满岛当面收回去，会以为进度被清掉了
+    this.show = null;
+    if (save || this.saveTrouble) this.ui.clearMist();
+    else setTimeout(() => this.openShow(), 60);
+  }
+
+  // 开始画面的取景：标题在上、按钮在下，岛退远一点、稍微往下让，两头都不挡着
+  titleFrame() {
+    const v = this.view;
+    this.framed = `${v.w},${v.h}`;
+    v.lift = v.liftGoal = TITLE_LIFT;
+    v.zoom = v.zoomGoal *= v.h < 460 ? 0.8 : 0.92; // 横着拿的手机，标题和按钮占掉的更多
+  }
+
+  // 头一次来：背后换成一座住满了人的岛。玩家手快、或者搭不出来，就算了
+  openShow() {
+    if (this.started) return;
+    try {
+      this.show = new TitleShow(this.view, (results, world) => this.ctx(results, world));
+      this.titleFrame();
+      for (const r of this.residents) r.obj.visible = false; // 他自己的两位居民先不露面
+      this.pacer.active = true; // 满岛是整个游戏里画得最多的，慢的手机在这儿就得开始降画质，不能等点了开始
+    } catch (err) {
+      console.error(err);
+      this.show = null;
+      this.view.setWorld(this.world);
+      this.view.sync(this.world, this.ctx(), 'init');
+      this.titleFrame();
+    }
+    this.ui.clearMist();
+  }
+
+  // 头一次来的玩家按下开始：满岛从外往里收回去，天色倒回午后，只剩中间那一小片——就是他的岛。
+  // 看得出两座是同一座岛，不会觉得刚才白看了。系统里开了“减弱动态效果”的，改成雾合上再散开
+  rewind() {
+    const v = this.view;
+    this.pacer.active = false; // 收的时候不动画质：换一档要重画地上的零碎，会从收了一半的岛上冒出来
+    if (v.calm) {
+      this.ui.coverStart(t('start.first'), () => {
+        this.closeShow();
+        this.begin();
+      });
+      return;
+    }
+    this.ui.foldStart(t('start.first'));
+    this.fold = { time: 0, secs: v.foldAway(this.show.people), from: this.show.t };
+  }
+
+  // 收回去的过程，每帧走一步。收完换成玩家自己的岛，镜头推过去，再过一会儿交给他。
+  // 收的时候又点了一下（fold.skip）：剩下的不演了
+  playFold(dt) {
+    const f = this.fold;
+    f.time += Math.min(dt, 0.1);
+    if (this.show) {
+      const k = Math.min(1, f.time / f.secs);
+      this.view.setTime(f.from + (this.t - f.from) * k * k * (3 - 2 * k));
+      if (k < 1 && !f.skip) return;
+      this.closeShow();
+    }
+    if (f.time > f.secs + 1.2 || f.skip) this.ui.hushStart();
+    if (f.time < f.secs + 1.6 && !f.skip) return;
+    this.fold = null;
+    this.begin();
+  }
+
+  // 换回玩家自己的岛。镜头从现在的位置慢慢推到开局的取景，不跳
+  closeShow() {
+    this.show.dispose();
+    this.show = null;
+    const v = this.view;
+    const { az, zoom } = v;
+    const at = v.target.clone();
+    v.unfold();
+    v.setWorld(this.world);
+    v.sync(this.world, this.ctx(), 'init');
+    v.liftGoal = 0;
+    v.azGoal = -Math.PI / 4 + Math.round((az + Math.PI / 4) / 6.2832) * 6.2832;
+    if (v.calm) return;
+    Object.assign(v, { az, zoom, glide: 2.6 });
+    v.target.copy(at);
+    for (const r of this.residents) r.scale = 0.01;
   }
 
   // ---------- 开始、存档 ----------
@@ -380,16 +491,35 @@ export class Game {
       location.reload();
       return;
     }
+    if (this.fold) this.fold.skip = true;
+    if (this.leaving) return;
+    if (this.show) {
+      this.leaving = true;
+      this.audio.init();
+      this.audio.click();
+      this.rewind();
+      return;
+    }
+    this.audio.init();
+    this.audio.click();
+    this.begin();
+  }
+
+  begin() {
     this.started = true;
+    // 从开始画面直接进来的（不是收完满岛进来的）：镜头慢慢推回平时的取景
+    if (this.view.liftGoal) {
+      this.view.frameStage(this.world.stage);
+      this.view.glide = 1.8;
+    }
+    this.view.liftGoal = 0;
     this.log.runs++;
     if (this.log.last !== today()) {
       this.log.last = today();
       this.log.days++;
     }
     this.pacer.active = true;
-    this.audio.init();
     this.audio.setIntensity(this.world.count());
-    this.audio.click();
     this.ui.hideStart();
     // 手机上居民的愿望收在头像里：开局先替玩家点开一位还没安顿好的
     const needy = this.results.find((r) => r.tier < 2);
@@ -487,7 +617,7 @@ export class Game {
       level: this.level,
       t: this.t,
       day: this.day,
-      roster: this.roster.map((r) => ({ id: r.spec.id, bonus: r.bonus, happy: r.happy, home: r.homeKey })),
+      roster: this.roster.map((r) => ({ id: r.spec.id, bonus: r.bonus, done: r.done, past: r.past, happy: r.happy, home: r.homeKey })),
       done: this.done,
       guests: this.visitors.snapshot(),
       log: this.log,
@@ -679,8 +809,10 @@ export class Game {
     this.tiers = {};
     this.leads = {}; // 岛上有没有他能考虑的空房子了
     this.bonusDone = {};
+    this.yardsSeen.clear();
     this.level = 0;
     this.done = false;
+    this.t = START_T;
     this.day = 0;
     this.turnDay = -1;
     // 新的小岛，备份提醒从头数
@@ -745,8 +877,15 @@ export class Game {
         locked: lv > this.level,
         tier: res ? res.tier : 0,
         say: res ? [a.ask, a.ask, a.almost, a.happy][res.tier] : '',
+        deeds: this.deedsOf(a.id).map((b) => bonusInfo(b).text),
       };
     });
+  }
+
+  // 这位居民实现过的新想法，新的在前
+  deedsOf(id) {
+    const r = this.roster.find((o) => o.spec.id === id);
+    return r ? [...r.past, ...(r.done ? [r.bonus] : [])].reverse() : [];
   }
 
   // 图鉴里刚点亮了一个人（新居民住下，或旅客头一回玩得尽兴）：提醒一下；集齐了说一声
@@ -763,14 +902,18 @@ export class Game {
   // 记住每位居民现在住在哪，下次评估时同等条件下不搬家
   adoptResults() {
     this.results.forEach((r, i) => {
-      this.roster[i].homeKey = r.key;
+      const me = this.roster[i];
+      me.homeKey = r.key;
       this.tiers[r.id] = r.tier;
       this.leads[r.id] = r.lead;
       this.bonusDone[r.id] = !!(r.bonus && r.bonus.done);
+      if (me.done || !this.bonusDone[r.id]) return;
+      me.done = true; // 新想法实现过一次就算数，以后怎么改动都不收回
+      me.happy = 0; // 从现在起重新数，满级以后隔一阵再想下一个
     });
   }
 
-  // saved：存档里这位居民的新想法、已经满意了多久、住在哪
+  // saved：存档里这位居民的新想法（和它实现过没有、以前实现过哪些）、已经满意了多久、住在哪
   addResident(id, start, announce, saved = null) {
     const spec = ARCHETYPES[id];
     let cell = start && walkable(this.world, start.x, start.z) ? start : null;
@@ -780,8 +923,16 @@ export class Game {
       for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) if (walkable(this.world, x, z)) free.push({ x, z });
       cell = free.length ? free[Math.floor(Math.random() * free.length)] : { x: Math.floor(START_CENTER.x), z: Math.floor(START_CENTER.z) };
     }
-    const home = saved && typeof saved.home === 'string' && HOME_KEY.test(saved.home) ? saved.home : null;
-    this.roster.push({ spec, homeKey: home, bonus: (saved && saved.bonus) || null, happy: (saved && saved.happy) || 0 });
+    const s = saved || {};
+    const bonus = cleanBonus(s.bonus);
+    this.roster.push({
+      spec,
+      homeKey: typeof s.home === 'string' && HOME_KEY.test(s.home) ? s.home : null,
+      bonus,
+      done: !!bonus && !!s.done,
+      past: Array.isArray(s.past) ? s.past.slice(0, IDEA_MAX).map(cleanBonus).filter(Boolean) : [],
+      happy: s.happy || 0,
+    });
     this.residents.push(new Resident(spec, this.view.scene, cell, announce));
     this.ui.addResident(spec, announce);
   }
@@ -818,7 +969,14 @@ export class Game {
     }
   }
 
-  // 候选居民的先后：需要的模块解锁得越晚，越容易先来，这样新模块很快就有人用得上
+  // 离不离得开刚解锁的这几样东西
+  usesFresh(id) {
+    const fresh = LEVELS[this.level].unlock;
+    return ARCHETYPES[id].needs.some((m) => fresh.includes(m));
+  }
+
+  // 候选居民的先后：需要的模块解锁得越晚，越容易先来。这一级刚解锁的东西还没人用得上的话，用得上的人排最前面，
+  // 免得新模块解锁了却没人要
   arrivalOrder() {
     // 正在岛上做客的旅客不会同时搬来住
     const pool = eligibleIds(this.unlocked, [...this.roster.map((r) => r.spec.id), ...this.visitors.ids()]).map((id) => ({ id, w: 1 + 1.5 * Math.max(0, ...ARCHETYPES[id].needs.map(unlockLevel)) }));
@@ -829,6 +987,8 @@ export class Game {
       while (i < pool.length - 1 && roll > pool[i].w) roll -= pool[i++].w;
       out.push(pool.splice(i, 1)[0].id);
     }
+    // 排序是稳定的：两边各自内部还是上面抽出来的先后
+    if (!this.roster.some((r) => this.usesFresh(r.spec.id))) out.sort((a, b) => this.usesFresh(b) - this.usesFresh(a));
     return out;
   }
 
@@ -881,25 +1041,45 @@ export class Game {
   tickIdeas() {
     if (!this.started || this.level < 1) return;
     this.ideaCooldown -= 1;
+    // 还没有过想法的先来；满级以后，想法已经实现的人里等得最久的再想一个
     let pick = -1;
+    let wait = 0;
+    const room = this.roster.filter((r) => r.bonus && !r.done).length < IDEA_OPEN;
     this.roster.forEach((r, i) => {
       r.happy = this.results[i].tier >= 2 ? r.happy + 1 : 0;
-      if (pick < 0 && !r.bonus && r.happy >= IDEA_DELAY) pick = i;
+      const first = !r.bonus && r.happy >= IDEA_DELAY;
+      const again = r.done && room && this.level >= MAX_LV && r.happy >= IDEA_AGAIN && r.past.length < IDEA_MAX - 1;
+      const w = first ? 1e9 : again ? r.happy : 0;
+      if (w > wait) [pick, wait] = [i, w];
     });
     if (pick < 0 || this.ideaCooldown > 0) return;
     const r = this.roster[pick];
-    const bonus = makeBonus(this.world, this.roster, this.results, pick, this.unlocked);
-    if (!bonus) {
-      r.happy = IDEA_DELAY - 30; // 暂时想不出来，过一会儿再说
+    if (!this.giveIdea(pick)) {
+      r.happy = (r.bonus ? IDEA_AGAIN : IDEA_DELAY) - 30; // 暂时想不出来，过一会儿再说
       return;
     }
-    r.bonus = bonus;
     this.ideaCooldown = IDEA_GAP;
     this.commit('idea');
     this.residents[pick].say(this.results[pick].bonus.say, 7);
     this.audio.idea();
     this.ui.celebrate(r.spec.id);
     this.ui.toast(t('toast.idea', r.spec.name), 2.6);
+  }
+
+  // 给第 i 位居民一个新想法，想出来了返回 true。分房会替有想法的人挑合心意的空房，偶尔人一挪过去，
+  // 想法当场就成了：那样玩家什么都没做就白得一个，所以先试着分一次，已经成了的换一个
+  giveIdea(i) {
+    const r = this.roster[i];
+    const { bonus: old, done, past } = r;
+    const kept = old ? [...past, old] : past;
+    for (let k = 0; k < 3; k++) {
+      const bonus = makeBonus(this.world, this.roster, this.results, i, this.unlocked);
+      if (!bonus) return false;
+      Object.assign(r, { bonus, done: false, past: kept });
+      if (!this.evaluate()[i].bonus.done) return true;
+      Object.assign(r, { bonus: old, done, past });
+    }
+    return false;
   }
 
   // ---------- 繁荣度与升级 ----------
@@ -932,23 +1112,28 @@ export class Game {
     this.level = target;
     this.unlocked = unlockedAt(target);
     this.ui.setUnlocked(this.unlocked, fresh);
-    this.arriveList = null;
     this.seek = null;
     this.noRoom = false;
+    // 冲着新模块来的那一位排在头一个，升级的牌子上先透个风
+    this.arriveList = this.arrivalOrder();
+    const who = this.arriveList[0];
+    if (who && this.usesFresh(who)) lines.push(t('reward.rumor', ARCHETYPES[who].title));
 
     const stage = stageFor(target);
     const grew = stage > this.world.stage;
+    let risen = 0; // 新陆地几秒以后升完
     if (grew) {
       const old = this.world.stage;
       this.world.setStage(stage);
       for (let zone = old + 1; zone <= stage; zone++) {
         this.world.seedZone(zone);
-        this.view.raiseZone(this.world, zone, 1.3 + (zone - old - 1) * 0.9);
+        risen = Math.max(risen, this.view.raiseZone(this.world, zone, 1.3 + (zone - old - 1) * 0.9));
       }
       // 撤销记录里没有新陆地上的树，升级后从头记
       this.undoStack.length = 0;
       this.redoStack.length = 0;
       this.view.frameStage(stage);
+      this.view.glide = 3; // 陆地往外长，镜头跟着慢慢拉远
       this.results = this.evaluate();
       this.adoptResults();
       this.prosperity = prosperityOf(this.results); // 新陆地上的树可能正好让谁更满意
@@ -963,8 +1148,17 @@ export class Game {
       this.audio.levelUp();
       this.ui.levelUp(target, p, lines, final);
       if (grew) setTimeout(() => this.audio.rise(), 450);
-      if (final) for (const r of this.results) if (r.home) this.view.sparkle(r.home.x, r.home.z, r.home.level * H + 0.5);
     }, 750);
+    // 长出新陆地的，等陆地升完再庆祝：两件事挤在一起，哪件都看不清。住满了的那一次多庆祝一轮
+    const { world } = this;
+    for (let i = 0; i < (final ? 2 : 1); i++) setTimeout(() => this.world === world && this.festival(), Math.max(900, risen * 1000 + 200) + i * 1900);
+  }
+
+  // 全岛一起高兴：房子从中间往外一圈圈弹一下，人也跟着蹦
+  festival() {
+    this.view.festival();
+    const mid = this.view.cellCenter(START_CENTER.x, START_CENTER.z);
+    for (const r of this.residents) setTimeout(() => r.cheer(), 100 + r.pos.distanceTo(mid) * 110);
   }
 
   // ---------- 工具 ----------
@@ -1190,7 +1384,13 @@ export class Game {
     const w = this.world.clone();
     this.applyTo(w, h);
     const res = this.evaluate(w);
-    this.ui.setPreview([...res.map((r) => ({ id: r.id, tier: r.tier, bonus: !!(r.bonus && r.bonus.done) })), ...this.visitors.preview(w)]);
+    this.ui.setPreview([...this.foresee(res), ...this.visitors.preview(w)]);
+  }
+
+  // 预览里写什么。会到“惊喜”的不点破，只说他看样子会很喜欢（love）：那个心愿卡片上只有一句线索，放下去才揭晓。
+  // 会掉下来的照实说，免得误拆
+  foresee(res) {
+    return res.map((r, i) => ({ id: r.id, tier: r.tier, love: r.tier > 2 && this.results[i].tier < 3, bonus: !!(r.bonus && r.bonus.done) }));
   }
 
   applyTo(w, h) {
@@ -1215,7 +1415,7 @@ export class Game {
       this.strokePushed = true;
     }
     this.applyTo(this.world, h);
-    if (h.kind === 'place') this.audio.place(h.level, !SOLIDS.includes(h.type));
+    if (h.kind === 'place') this.audio.place(h.level, !SOLIDS.includes(h.type), h.type === 'balcony' || this.view.calm ? 0 : 0.11);
     else if (h.kind === 'paint') this.audio.place(h.level, true);
     else this.audio.remove();
     this.commit('place');
@@ -1313,7 +1513,7 @@ export class Game {
       p.reason = r.reason || '';
       if (r.ok) res = evaluateAll(w, this.rosterMoved(pairs));
     }
-    this.ui.setPreview(res && res.map((r) => ({ id: r.id, tier: r.tier, bonus: !!(r.bonus && r.bonus.done) })));
+    this.ui.setPreview(res && this.foresee(res));
     this.sel = p.rect;
     this.view.setCarry(p.rect, !p.valid ? 'bad' : p.changed ? 'ok' : 'idle', pairs, p.turns);
     this.moveHint();
@@ -1467,10 +1667,12 @@ export class Game {
     if (mode === 'place' || mode === 'move' || mode === 'bulk') this.worldVer++;
     this.results = this.evaluate();
     this.visitors.evaluate(mode);
-    const info = this.view.sync(this.world, this.ctx(), mode === 'bulk' ? 'bulk' : mode === 'move' ? 'instant' : 'place');
+    const ctx = this.ctx();
+    const info = this.view.sync(this.world, ctx, mode === 'bulk' ? 'bulk' : mode === 'move' ? 'instant' : 'place');
     if (mode === 'place' && info.grown > 0) setTimeout(() => this.audio.grow(info.grown), 170);
     // 只有玩家亲手摆放、搬动引起的变化才庆祝或叹气
     if (mode === 'place' || mode === 'move') this.handleWishChanges();
+    this.greetYards(ctx.yards, mode);
     this.adoptResults();
     this.checkLevel();
     this.ui.setWishes(this.cards());
@@ -1484,20 +1686,30 @@ export class Game {
     this.queueSave();
   }
 
-  // 评估结果里和画面有关的部分：哪些阳台放躺椅，哪些花园放长椅、哪些菜地有人照看
-  ctx() {
+  // 评估结果里和画面有关的部分：哪些房子住着人，哪些阳台放躺椅，哪些花园放长椅、哪些菜地有人照看，
+  // 谁家该摆出自己的东西（住得满意才有，惊喜了更多一样，见 charms.js），哪几个院子挂彩旗（四周住着至少两户）
+  ctx(results = this.results, world = this.world) {
     const chairs = new Map();
     const benches = new Map();
-    for (const r of this.results) {
+    const charms = new Map();
+    const homes = [];
+    for (const r of results) {
       if (r.tier < 1) continue;
       const h = r.home;
+      homes.push(h);
+      if (r.tier > 1) charms.set(`${h.x},${h.z},${h.level}`, { id: r.id, lv: r.tier - 1 });
       if (h.dir !== undefined) chairs.set(`${h.x},${h.z},${h.level},${h.dir}`, r.tier);
       if (r.spot) {
         const k = `${r.spot.x},${r.spot.z}`;
         benches.set(k, Math.max(benches.get(k) || 0, r.tier));
       }
     }
-    return { chairs, benches };
+    const around = new Map(); // 院子 → 四周住着几户
+    for (const h of homes) {
+      for (const d of DIRS) if (world.yardAt(h.x + d.x, h.z + d.z)) around.set(`${h.x + d.x},${h.z + d.z}`, (around.get(`${h.x + d.x},${h.z + d.z}`) || 0) + 1);
+    }
+    const yards = new Set([...around].filter(([, n]) => n > 1).map(([k]) => k));
+    return { chairs, benches, charms, homes, yards };
   }
 
   handleWishChanges() {
@@ -1512,6 +1724,7 @@ export class Game {
         setTimeout(() => this.audio.wish(r.tier), delay);
         if (r.home) setTimeout(() => this.view.cheer(r.home.x, r.home.z, r.home.level), delay - 80);
         res.say(r.text, 6.5);
+        setTimeout(() => this.rejoice(res), delay - 80);
         this.ui.celebrate(r.id);
         // 头一次住下来是好事，不报那个听着勉强的评价
         this.ui.toast(!before && r.tier === 1 ? t('toast.housed', res.def.name) : t('toast.tier', res.def.name, t('tier', r.tier)));
@@ -1523,6 +1736,12 @@ export class Game {
         setTimeout(() => this.audio.wish(2), delay);
         if (r.home) setTimeout(() => this.view.cheer(r.home.x, r.home.z, r.home.level), delay - 80);
         res.say(r.bonus.doneSay, 6.5);
+        setTimeout(() => {
+          this.rejoice(res);
+          // 和谁有关的想法，那个人也一起高兴
+          const mate = this.residents.find((o) => o.def.id === this.roster[i].bonus?.id);
+          if (mate) mate.cheer();
+        }, delay - 80);
         this.ui.celebrate(r.id);
         this.ui.toast(t('toast.bonusDone', res.def.name));
       } else if (!r.tier && !before && r.lead && !this.leads[r.id] && asks++ < 2) {
@@ -1531,6 +1750,32 @@ export class Game {
         this.ui.celebrate(r.id);
       }
     });
+  }
+
+  // 刚有了一个热闹的院子（彩旗挂上了）：说一声，冒几点光，附近的人看过来。同一个院子只说一次
+  greetYards(yards, mode) {
+    const fresh = [...yards].filter((k) => !this.yardsSeen.has(k));
+    for (const k of fresh) this.yardsSeen.add(k);
+    if (!fresh.length || !['place', 'move', 'arrive'].includes(mode)) return;
+    const [x, z] = fresh[0].split(',').map(Number);
+    const { world } = this;
+    setTimeout(
+      () => {
+        if (this.world !== world || !world.yardAt(x, z)) return; // 这会儿又拆了，或者重新开始了
+        this.audio.idea();
+        this.view.sparkle(x, z, 0.5);
+        this.ui.toast(t('toast.yard'), 3.2);
+        const at = this.view.cellCenter(x, z);
+        for (const o of this.residents) if (o.outside && o.pos.distanceTo(at) < 4) o.glance(at.x, at.z);
+      },
+      mode === 'arrive' ? 3600 : 520, // 新人上岛那句提示先让人看完
+    );
+  }
+
+  // 愿望达成的人高兴得蹦几下，近处的人转过来看
+  rejoice(res) {
+    res.cheer();
+    for (const o of this.residents) if (o !== res && o.outside && o.pos.distanceTo(res.pos) < 3) o.glance(res.pos.x, res.pos.z);
   }
 
   // 点居民卡片：镜头移到他的家（没有家就移到本人），并让他再说一遍想法
@@ -1543,15 +1788,22 @@ export class Game {
     const res = this.residents[i];
     const r = this.results[i];
     this.audio.click();
+    // 住得满意、但还有没实现的新想法时，说新想法
+    const thinking = r.tier >= 2 && r.bonus && !r.bonus.done;
     if (r.home) {
       const p = this.view.cellCenter(r.home.x, r.home.z);
+      // 这个想法和另一位有关：两家一起闪，镜头停在中间，一眼看得出该怎么挪
+      const mate = thinking && this.results.find((o) => o.home && o.id === this.roster[i].bonus.id);
+      if (mate) {
+        p.lerp(this.view.cellCenter(mate.home.x, mate.home.z), 0.5);
+        this.view.ping(mate.home, 1);
+      }
       this.view.focusOn(p.x, p.z);
-      this.view.ping(r.home.x, r.home.z, r.home.level);
+      this.view.ping(r.home);
     } else {
       this.view.focusOn(res.pos.x, res.pos.z);
     }
-    // 住得满意、但还有没实现的新想法时，说新想法
-    res.say(r.tier >= 2 && r.bonus && !r.bonus.done ? r.bonus.say : r.text, 5);
+    res.say(thinking ? r.bonus.say : r.text, 5);
   }
 
   // ---------- 认房子 ----------
@@ -1611,11 +1863,51 @@ export class Game {
     return [roof >= 0 ? nameOf(`roof${roof}`) : '', nameOf(`wall${room.c}`)].filter(Boolean).join(' · ');
   }
 
-  // 触屏上没选工具时点一座房子：亮出住在里面的人，过几秒自己收起
-  peekAt(x, y) {
+  // 没选工具时点到岛上的人：他停下来跟玩家说句话。rad：离多近算点到（像素）。点到了返回 true
+  greetAt(x, y, rad) {
+    let best = null;
+    let near = Math.max(rad, (this.view.h / this.view.viewH) * this.view.zoom * 0.24);
+    const all = [...this.residents.map((r, i) => [r, this.results[i]]), ...this.visitors.guests.map((v, i) => [v.fig, this.visitors.results[i]])];
+    for (const [r, res] of all) {
+      if (r.state === 'inside' || !res) continue;
+      const at = r.pos.clone();
+      at.y += 0.2;
+      const p = this.view.project(at);
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < near) {
+        near = d;
+        best = [r, res];
+      }
+    }
+    if (!best) return false;
+    const [r, res] = best;
+    r.greet(this.view.az);
+    // 头一下说心里惦记的事，接着点就闲聊几句
+    const n = r.chats++;
+    const wants = res.bonus && !res.bonus.done && res.tier >= 2 ? res.bonus.say : res.text;
+    r.say(n % 3 === 0 ? wants : this.smallTalk(n, r.def.voice), 4.5);
+    this.audio.hello(r.def.id.length * 7 + r.def.id.charCodeAt(0));
+    return true;
+  }
+
+  // 闲聊：看天气、时辰和季节说话。n：点了他几下；voice：他说话的口气
+  smallTalk(n, voice) {
+    const wet = this.wxKey.endsWith('true');
+    const time = this.t < 0.08 ? 'dawn' : this.t < 0.44 ? 'day' : this.t < 0.58 ? 'dusk' : 'night';
+    const topic = wet ? (this.season === 3 ? 'snow' : 'rain') : n % 3 === 1 ? time : `s${this.season}`;
+    const lines = inVoice(voice, () => t(`talk.${topic}`));
+    return lines[Math.floor(Math.random() * lines.length)];
+  }
+
+  // 屏幕上这一点是不是住着人的房子。是就返回那一格，不是返回 null
+  livedAt(x, y) {
     const pick = this.view.pick(x, y);
-    const lived = !!pick && this.cards().some((r) => r.home && r.home.x === pick.x && r.home.z === pick.z);
-    this.tapPeek = lived ? pick : null;
+    return pick && this.cards().some((r) => r.home && r.home.x === pick.x && r.home.z === pick.z) ? pick : null;
+  }
+
+  // 触屏上没选工具时点一座房子：亮出住在里面的人，过几秒自己收起。lived：点中的那一格，没点中是 null
+  peekAt(lived) {
+    this.tapPeek = lived;
     this.tapPeekT = lived ? 4 : 0;
     this.peekKey = null; // 再点同一座也要把卡片滚出来
     if (lived) this.audio.hover();
@@ -1693,7 +1985,7 @@ export class Game {
         this.drag = null;
         cv.classList.remove('grabbing');
         // 没选工具、没拖动，只是点了一下：点在海上会惊到鱼
-        if (e && e.type === 'pointerup' && d.left && !this.tool && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) this.view.poke(e.clientX, e.clientY);
+        if (e && e.type === 'pointerup' && d.left && !this.tool && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5 && !this.greetAt(e.clientX, e.clientY, 14)) this.view.poke(e.clientX, e.clientY);
       }
       if (e && cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
       this.refreshHover();
@@ -1889,7 +2181,10 @@ export class Game {
   handleTap(x, y) {
     const tool = this.tool;
     if (!tool) {
-      this.peekAt(x, y);
+      // 点在住着人的房子上，多半是想看谁住这儿：手指得更准地点在门口那个人身上，才算和他打招呼
+      const lived = this.livedAt(x, y);
+      if (this.greetAt(x, y, lived ? 14 : 22)) return;
+      this.peekAt(lived);
       this.view.poke(x, y); // 点在海上会惊到鱼
       return;
     }
@@ -1995,6 +2290,22 @@ export class Game {
         if (this.day % SEASON_DAYS === 0) this.turnDay = this.day;
       }
     }
+    if (this.fold) this.playFold(dt);
+    // 停在开始画面的时候转了手机、拉了窗口：重新取一次景，不然岛会缩成一小块，或者压住标题和按钮
+    if (!this.started && !this.leaving && this.framed !== `${this.view.w},${this.view.h}`) {
+      this.view.frameStage((this.show || this).world.stage, true);
+      this.titleFrame();
+    }
+    if (this.show) {
+      if (!this.fold) {
+        this.show.update(dt);
+        this.view.setTime(this.show.t);
+      }
+      this.ui.updateTheme(this.view.night, dt);
+      this.view.update(dt);
+      this.ui.setChrome(`#${this.view.scene.background.getHexString()}`);
+      return;
+    }
     this.refreshSeason();
     this.view.setTime(this.t);
     const bright = 1 - this.view.night;
@@ -2010,7 +2321,9 @@ export class Game {
       this.ideaTick = 1;
       this.tickIdeas();
     }
-    this.residents.forEach((r, i) => r.update(dt, this.world, this.t, this.results[i]));
+    const env = { night: this.view.night, az: this.view.az };
+    mingle(this.residents, dt);
+    this.residents.forEach((r, i) => r.update(dt, this.world, this.t, this.results[i], env));
     this.visitors.update(dt);
     this.view.update(dt);
 

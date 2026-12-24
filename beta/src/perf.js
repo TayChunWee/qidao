@@ -38,7 +38,7 @@ export class Pacer {
     this.mode = 'auto'; // 玩家选的画质
     this.fps = 0; // 最近一秒实际画了多少帧
     this.dt = 16; // 这一帧离上一帧多少毫秒
-    this.active = false; // 标题画面上不调画质
+    this.active = false; // 要不要自动调画质。什么时候开、什么时候关见 game.js
     this.onStats = null;
 
     this.count = 0;
@@ -49,6 +49,7 @@ export class Pacer {
     this.raw = [];
     this.drawn = 0;
     this.dirty = true;
+    this.lag = 0; // 连着几帧慢得离谱（一帧四分之一秒以上）
     this.bad = 0;
     this.good = 0;
     this.retry = 8; // 稳住多少秒之后试着升一档
@@ -116,7 +117,9 @@ export class Pacer {
       return false;
     }
 
-    if (rawDt > 250) this.dirty = true; // 切到后台再回来、或者卡了一大下
+    // 切到后台再回来、或者偶尔卡了一大下：这一秒不算数。连着好几帧都这么慢，就是机器真的跟不上，照样要算
+    this.lag = rawDt > 250 ? this.lag + 1 : 0;
+    if (this.lag === 1 || this.lag === 2) this.dirty = true;
     else this.raw.push(rawDt);
 
     // 到点了才画。允许提前半个刷新间隔，这样总是落在离预定时间最近的那次刷新上
@@ -159,7 +162,8 @@ export class Pacer {
   closeWindow(now) {
     const span = now - this.winStart;
     this.fps = (this.drawn * 1000) / span;
-    if (!this.dirty && this.raw.length >= 20) {
+    // 样本再少也要看：越慢的机器一秒里的帧数越少，以前要够 20 帧才算，结果最慢的那些手机从来没降过画质
+    if (!this.dirty && this.raw.length >= 3) {
       // 回调的间隔和以为的刷新率对不上：可能是窗口拖到了另一块屏幕上，也可能只是机器跟不上。
       // 分不清的时候先重新量一次刷新率，量完再决定要不要动画质
       const s = this.raw.slice().sort((a, b) => a - b);
@@ -179,8 +183,8 @@ export class Pacer {
 
   // avg：这一秒里平均多少毫秒一帧
   adapt(now, avg) {
-    if (this.mode !== 'auto' || now < this.hold || !this.hz) return;
-    const target = 1000 / Math.min(this.cap, this.hz);
+    if (this.mode !== 'auto' || now < this.hold) return;
+    const target = 1000 / Math.min(this.cap, this.hz || 60); // 开头太卡、刷新率还没量出来的，先当成 60
     if (avg > target * 1.08) {
       this.good = 0;
       this.avgAt[this.q] = avg;
@@ -189,7 +193,8 @@ export class Pacer {
       if (this.q < QUALITY.length - 1) {
         // 刚升上来就掉帧：这台机器撑不住那一档，下次隔久一点再试
         if (now - this.raisedAt < 6000) this.retry = Math.min(this.retry * 2, 240);
-        this.setQ(this.q + 1);
+        // 一秒不到 22 帧的一次降两档，不然慢的手机要卡上十几秒才降到合适的
+        this.setQ(Math.min(QUALITY.length - 1, this.q + (avg > 45 ? 2 : 1)));
       } else if (++this.stuck >= 3) {
         // 降到底了还是不够快：瓶颈不在分辨率上。退回到不比最低档慢的最高一档，过一阵子再说，
         // 免得白白把画面弄糊

@@ -21,6 +21,7 @@ const ICON = {
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1 1-1.1 1.8"/><path d="M12 17v.2"/>'),
   music: svg('<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'),
   sound: svg('<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M16 9a4 4 0 0 1 0 6"/>'),
+  waves: svg('<path d="M3 8.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/><path d="M3 13.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/><path d="M3 18.5c2.2 0 2.2-2 4.5-2s2.3 2 4.5 2 2.3-2 4.5-2 2.3 2 4.5 2"/>'),
   gauge: svg('<path d="M3.34 19a10 10 0 1 1 17.32 0"/><path d="m12 14 4-4"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>'),
   moon: svg('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'),
@@ -600,6 +601,7 @@ export class UI {
     $('#btn-tags').addEventListener('click', () => this.h.toggleTags());
     $('#btn-settings').innerHTML = ICON.settings;
     $('#ico-music').innerHTML = ICON.music;
+    $('#ico-ambient').innerHTML = ICON.waves;
     $('#ico-sfx').innerHTML = ICON.sound;
     $('#cam-left').addEventListener('click', () => this.h.rotateCam(-1));
     $('#cam-right').addEventListener('click', () => this.h.rotateCam(1));
@@ -613,6 +615,7 @@ export class UI {
       panel.hidden = !panel.hidden;
     });
     $('#vol-music').addEventListener('input', (e) => this.h.setMusic(e.target.value / 100));
+    $('#vol-ambient').addEventListener('input', (e) => this.h.setAmbient(e.target.value / 100));
     $('#vol-sfx').addEventListener('input', (e) => this.h.setSfx(e.target.value / 100));
     $('#vol-sfx').addEventListener('change', () => this.h.clickSound());
     $('#ico-fps').innerHTML = ICON.gauge;
@@ -735,8 +738,9 @@ export class UI {
     });
   }
 
-  setVolumes(music, sfx) {
+  setVolumes(music, ambient, sfx) {
     $('#vol-music').value = Math.round(music * 100);
+    $('#vol-ambient').value = Math.round(ambient * 100);
     $('#vol-sfx').value = Math.round(sfx * 100);
   }
 
@@ -1272,10 +1276,12 @@ export class UI {
         : p.state === 'now'
           ? `<p class="pf-hint">${t('al.hintNow')}</p>`
           : '';
+    // 实现过的新想法，新的在前
+    const deeds = p.deeds.length ? `<h5>${t('al.sec.deeds')}</h5><ul class="pf-deeds">${p.deeds.map((s) => `<li>${s}</li>`).join('')}</ul>` : '';
     return (
       `<div class="pf-body"><h5>${t('al.sec.bio')}</h5><p>${p.bio}</p>` +
       `<dl><dt>${t('al.sec.home')}</dt><dd>${t(`al.home.${p.home}`)}</dd><dt>${t('al.sec.mood')}</dt><dd>${t(`al.mood.${p.mood}`)}</dd></dl>` +
-      `<h5>${t('al.sec.wish')}</h5><p>${p.wish}</p>${last}</div>`
+      `<h5>${t('al.sec.wish')}</h5><p>${p.wish}</p>${last}${deeds}</div>`
     );
   }
 
@@ -1397,7 +1403,10 @@ export class UI {
       w.el.classList.toggle('down', delta < 0 || bonus < 0);
       const tag = w.el.querySelector('.wish-preview');
       let text = '';
-      if (delta) {
+      if (p && p.love) {
+        text = t('preview.love');
+        this.setMood(w, 3);
+      } else if (delta) {
         text = t(delta > 0 ? 'preview.up' : 'preview.down', t(w.guest ? 'g.tier' : 'tier', p.tier));
         this.setMood(w, delta < 0 ? 4 : p.tier + (w.guest ? 1 : 0));
       } else if (bonus) {
@@ -1920,6 +1929,35 @@ export class UI {
 
   hideStart() {
     $('#start').classList.add('gone');
+    document.body.classList.remove('titled');
+  }
+
+  // 开始画面一上来是一片雾（只有标题和按钮），后面的岛准备好了雾再散开
+  clearMist() {
+    requestAnimationFrame(() => $('#start').classList.add('clear'));
+  }
+
+  // 头一次来的玩家按下开始：标题和按钮退掉，写一句话，后面的岛自己收回去。这时候再点一下就跳过
+  foldStart(line) {
+    const el = $('#start');
+    el.querySelector('.start-line').textContent = line;
+    el.classList.add('fold');
+    // 有人习惯连点两下：过一会儿才开始认，不然第二下就把整段跳过去了
+    setTimeout(() => el.addEventListener('pointerdown', () => this.h.start()), 600);
+  }
+
+  // 界面快出来了：那句话先退掉，不和卡片叠在一起
+  hushStart() {
+    $('#start').classList.add('hush');
+  }
+
+  // 不演动画的版本：雾合上，写一句话，趁看不见的时候换岛，再散开
+  coverStart(line, swap) {
+    const el = $('#start');
+    el.querySelector('.start-line').textContent = line;
+    el.classList.add('cover');
+    el.classList.remove('clear');
+    setTimeout(swap, 1500);
   }
 
   // from：从第几步开始（老玩家只需要看新加的最后一步）

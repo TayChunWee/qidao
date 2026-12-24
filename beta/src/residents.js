@@ -2,8 +2,9 @@
 import { t } from './i18n.js';
 import * as THREE from './vendor/three.module.min.js';
 import { SIZE, H, DIRS, DIR_RY } from './config.js';
-import { buildResident } from './models.js';
+import { buildResident, buildHeld } from './models.js';
 import { START_CENTER } from './world.js';
+import { HABITS } from './habits.js';
 
 const HALF_SIZE = SIZE / 2;
 const key = (x, z) => z * SIZE + x;
@@ -77,6 +78,38 @@ function reachable(w, sx, sz, maxDist) {
   return out;
 }
 
+// 谁站在哪一格忙自己的事：两个人不挤在同一处
+const seats = new Map();
+
+// 习惯里写的"去哪"落到格子上：站在哪一格、脸朝哪边。凉亭、小桥、码头是走上去的，别的站在它旁边
+const ON_IT = ['pavilion', 'bridge', 'dock'];
+const openWater = (c) => !c || (c.water && !c.g && !c.s.length);
+function facingSpot(w, x, z, to) {
+  const c = w.cell(x, z);
+  const side = (pred) => DIRS.findIndex((d) => pred(w.cell(x + d.x, z + d.z)));
+  if (ON_IT.includes(to)) {
+    if (!c.g || c.g.t !== to) return null;
+    if (to === 'pavilion') return { d: 2 };
+    const d = side(openWater);
+    return d < 0 ? null : { d };
+  }
+  if (c.water) return null;
+  if (to === 'water') {
+    const d = side(openWater);
+    return d < 0 ? null : { d };
+  }
+  // 院子：中间走得进去的（花园、凉亭）坐在里面，走不进去的在开口那儿朝里看
+  if (to === 'yard') {
+    const inside = w.yardAt(x, z);
+    if (inside) return { d: inside[0] };
+    const d = DIRS.findIndex((q) => w.yardAt(x + q.x, z + q.z));
+    return d < 0 ? null : { d };
+  }
+  // 送信：随便哪一家的门口
+  const d = side((n) => !!n && (to === 'door' ? n.s.length > 0 : (n.g && n.g.t === to) || (n.s[0] && n.s[0].t === to)));
+  return d < 0 ? null : { d };
+}
+
 // 新居民上岛的位置：有码头就从码头上来，否则出现在离水湾最近的空地上
 export function arrivalCell(w) {
   const docks = [];
@@ -102,14 +135,27 @@ export class Resident {
     this.obj = buildResident(def.look);
     scene.add(this.obj);
     this.seed = Math.floor(Math.random() * 3);
+    // 作息：没写的按名字错开
+    const h = HABITS[def.id] || {};
+    const k = [...def.id].reduce((s, c) => s * 31 + c.charCodeAt(0), 7) % 100 / 100;
+    this.up = h.up ?? 0.01 + k * 0.045;
+    if (def.perchAt) this.up = Math.min(this.up, def.perchAt[0]);
+    this.bed = h.bed ?? 0.64 + k * 0.12;
+    this.habits = h.go || [];
+    this.held = {}; // 手里拿的东西，用到了才做：灯笼、书、鱼竿、笛子
+    this.standY = null; // 坐着、靠着的时候，记着站直了是多高
+    this.joy = 0; // 高兴得蹦跳，还剩几秒
+    this.chats = 0; // 玩家点过他几下
+    this.chatRest = 10 + Math.random() * 20;
     this.reset(start);
     if (pop) this.scale = 0.01;
   }
 
   dispose() {
+    this.leaveSeat();
     this.scene.remove(this.obj);
     this.obj.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      if (o.geometry && !o.userData.shared) o.geometry.dispose();
     });
   }
 
@@ -150,7 +196,7 @@ export class Resident {
   phase(t, res) {
     const hasHome = res.tier >= 1 && res.home;
     if (!hasHome) return 'wander';
-    if (t > 0.66) return 'sleep';
+    if (t >= this.bed || t < this.up) return 'sleep';
     // 有阳台的居民在自己喜欢的时段上阳台（看日出、画画、看日落）
     const p = this.def.perchAt;
     if (p && res.home.dir !== undefined && t >= p[0] && t <= p[1]) return 'perch';
@@ -159,7 +205,10 @@ export class Resident {
     return 'wander';
   }
 
-  update(dt, w, t, res) {
+  // env：{ night 夜色多深 0-1, az 镜头转到哪 }
+  update(dt, w, t, res, env = {}) {
+    this.now = t;
+    this.under = w.cell(this.x, this.z)?.g?.t || '';
     const ph = this.phase(t, res);
     const hk = res.home ? `${res.home.x},${res.home.z},${res.home.level},${res.home.dir}` : '';
     const indoors = this.state === 'inside' || this.state === 'perch';
@@ -177,6 +226,16 @@ export class Resident {
       if (this.timer <= 0 && !this.bound) this.decide(w, ph, res, hk);
     } else if (this.state === 'walk') {
       this.walk(dt, w, res, hk);
+    } else if (this.state === 'act') {
+      this.timer -= dt;
+      this.walkPhase += dt * 5;
+      if (this.timer <= 0 || ph === 'sleep' || ph === 'perch') this.finishAct();
+    } else if (this.state === 'chat') {
+      this.timer -= dt;
+      if (this.timer <= 0) {
+        this.state = this.path.length ? 'walk' : 'idle';
+        this.quiet = false;
+      }
     } else if (this.state === 'tend') {
       this.timer -= dt;
       this.walkPhase += dt * 5;
@@ -193,9 +252,18 @@ export class Resident {
     this.face += dr * (1 - Math.exp(-dt * 10));
     const o = this.obj;
     o.visible = this.scale > 0.03;
-    const hop = this.state === 'walk' ? Math.abs(Math.sin(this.walkPhase)) * 0.06 : this.state === 'tend' ? Math.abs(Math.sin(this.walkPhase)) * 0.025 : 0;
+    let hop = this.state === 'walk' ? Math.abs(Math.sin(this.walkPhase)) * 0.06 : this.state === 'tend' ? Math.abs(Math.sin(this.walkPhase)) * 0.025 : 0;
+    if (this.state === 'act' && this.act === 'play') hop = Math.abs(Math.sin(this.walkPhase * 1.4)) * 0.09;
+    let spin = 0;
+    if (this.joy > 0) {
+      this.joy -= dt;
+      hop = Math.abs(Math.sin(this.joy * 9)) * 0.15;
+      spin = Math.max(0, this.joy - 0.7) * 9;
+    }
     o.position.set(this.pos.x, this.pos.y + hop, this.pos.z);
-    o.rotation.y = this.face;
+    o.rotation.y = this.face + spin;
+    o.rotation.x = this.state === 'act' && this.act === 'stars' ? -0.22 : 0;
+    this.showHeld(env);
     const squash = this.state === 'walk' ? 1 + Math.sin(this.walkPhase * 2) * 0.05 : 1 + Math.sin(performance.now() / 600 + this.walkPhase) * 0.015;
     o.scale.set(this.scale / squash, this.scale * squash, this.scale / squash);
   }
@@ -215,6 +283,11 @@ export class Resident {
       this.homeKey = hk;
       return;
     }
+    // 傍晚，住在院子边上的人爱到院子里坐坐
+    const { home } = res;
+    if (home && this.now > 0.44 && this.now < 0.64 && Math.random() < 0.6 && DIRS.some((d) => w.yardAt(home.x + d.x, home.z + d.z)) && this.follow(w, [[0, 1, 'yard', 'sit']])) return;
+    // 自己的习惯：到点了就去，偶尔也随便逛逛。正该照看花园的时候，多半还是留在花园里
+    if (Math.random() < (ph === 'garden' ? 0.3 : 0.7) && this.follow(w, this.habits)) return;
     if (ph === 'garden') {
       const g = res.spot;
       if (this.x === g.x && this.z === g.z) {
@@ -246,6 +319,117 @@ export class Resident {
     else this.timer = 1.5;
   }
 
+  // 照习惯去一个地方（habits 的写法见 habits.js）。这会儿没有习惯、岛上没有那样东西、或者都有人占着，就返回 false
+  follow(w, habits) {
+    const t = this.now;
+    const list = habits.filter((h) => t >= h[0] && t < h[1]);
+    while (list.length) {
+      const [, , to, act] = list.splice(Math.floor(Math.random() * list.length), 1)[0];
+      const spots = [];
+      const see = (x, z) => {
+        const s = !seats.has(key(x, z)) && facingSpot(w, x, z, to);
+        if (s) spots.push({ x, z, d: s.d });
+      };
+      see(this.x, this.z);
+      for (const c of reachable(w, this.x, this.z, 40)) see(c.x, c.z);
+      if (!spots.length) continue;
+      const s = spots[Math.floor(Math.random() * Math.min(spots.length, 8))]; // 由近到远排的：在近的几处里挑
+      seats.set(key(s.x, s.z), this);
+      this.seat = s;
+      this.act = act;
+      if (s.x === this.x && s.z === this.z) this.settleIn();
+      else {
+        const path = bfs(w, this.x, this.z, (x, z) => x === s.x && z === s.z);
+        if (!path) {
+          this.leaveSeat();
+          continue;
+        }
+        this.go(path, 'act');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // 走到了：转过去对着它，往前挪一点
+  settleIn() {
+    const d = DIRS[this.seat.d];
+    this.state = 'act';
+    this.timer = 9 + Math.random() * 9;
+    this.faceGoal = Math.atan2(d.x, d.z);
+    const c = { x: this.x - HALF_SIZE + 0.5, z: this.z - HALF_SIZE + 0.5 };
+    this.standY = this.pos.y; // 起身时要回到这个高度，不然在同一格坐几回就越坐越低
+    // 凉亭里坐在北边那条长凳上，别处朝着要看的东西站近些
+    if (this.act !== 'flute' && this.on === 'pavilion') this.pos.set(c.x, 0.17, c.z - 0.24);
+    else this.pos.set(c.x + d.x * 0.2, this.pos.y - (this.act === 'sit' ? 0.03 : 0), c.z + d.z * 0.2);
+  }
+
+  finishAct() {
+    this.leaveSeat();
+    this.state = 'idle';
+    this.timer = 0.4 + Math.random();
+  }
+
+  leaveSeat() {
+    if (this.seat && seats.get(key(this.seat.x, this.seat.z)) === this) seats.delete(key(this.seat.x, this.seat.z));
+    this.seat = null;
+    if (this.standY !== null) this.pos.y = this.standY;
+    this.standY = null;
+  }
+
+  // 手里拿着什么：夜里在外面走的人提一盏灯笼，坐下来看书、钓鱼、吹笛子的拿着各自的东西，聊天的头上冒三个点
+  showHeld({ night = 0, az = 0 }) {
+    const out = this.state !== 'inside' && this.state !== 'perch' && this.scale > 0.5;
+    const busy = out && this.state === 'act' && ['read', 'fish', 'flute'].includes(this.act) ? this.act : '';
+    const want = { lantern: out && night > 0.4 && !busy, [busy]: !!busy, talk: out && this.state === 'chat' && !this.quiet };
+    for (const kind of ['lantern', 'read', 'fish', 'flute', 'talk']) {
+      if (want[kind] && !this.held[kind]) {
+        this.held[kind] = buildHeld(kind);
+        this.obj.add(this.held[kind]);
+      }
+      if (this.held[kind]) this.held[kind].visible = !!want[kind];
+    }
+    const now = performance.now() / 1000;
+    if (want.talk) this.held.talk.rotation.y = az - this.obj.rotation.y;
+    if (busy === 'flute') {
+      this.held.flute.children.forEach((n, i) => {
+        if (!i) return;
+        const k = (now * 0.45 + i / 3) % 1;
+        n.position.y = 0.36 + k * 0.4;
+        n.scale.setScalar(Math.sin(k * Math.PI) * 1.1 + 0.001);
+      });
+    }
+    if (busy === 'fish') this.held.fish.rotation.x = Math.sin(now * 0.9 + this.walkPhase) > 0.96 ? -0.12 : 0;
+  }
+
+  // 高兴得原地蹦几下
+  cheer() {
+    if (this.state !== 'inside') this.joy = 1.4;
+  }
+
+  // 玩家点了他：转过来对着镜头，点个头
+  greet(az) {
+    this.joy = 0.35;
+    if (this.state === 'perch') return;
+    if (this.state === 'walk' || this.state === 'idle') {
+      this.state = 'chat';
+      this.quiet = true;
+      this.timer = 2.6;
+    }
+    this.faceGoal = az;
+  }
+
+  // 朝那边看一会儿
+  glance(x, z) {
+    if (this.state !== 'idle' && this.state !== 'act') return;
+    this.faceGoal = Math.atan2(x - this.pos.x, z - this.pos.z);
+    this.timer = Math.max(this.timer, 1.8);
+  }
+
+  get outside() {
+    return this.state !== 'inside' && this.state !== 'perch';
+  }
+
   // 被叫去某一格：先从屋里出来，再一路走过去，到了就站着等。走不到返回 false
   headTo(w, x, z) {
     if (this.state === 'inside' || this.state === 'perch') this.leaveHome(w);
@@ -257,6 +441,11 @@ export class Resident {
     if (!path) return false;
     this.go(path, null);
     return true;
+  }
+
+  // 脚下是什么
+  get on() {
+    return this.under || '';
   }
 
   go(path, after) {
@@ -273,6 +462,7 @@ export class Resident {
     }
     if (!walkable(w, next.x, next.z)) {
       // 路被堵了，重新想
+      this.leaveSeat();
       this.state = 'idle';
       this.timer = 0.4;
       return;
@@ -299,7 +489,9 @@ export class Resident {
   }
 
   arrive(res, hk) {
-    if (this.after === 'tend') {
+    if (this.after === 'act' && this.seat) {
+      this.settleIn();
+    } else if (this.after === 'tend') {
       this.state = 'tend';
       this.timer = 6 + Math.random() * 5;
     } else if ((this.after === 'inside' || this.after === 'perch') && res.home && hk === this.homeKey) {
@@ -348,6 +540,7 @@ export class Resident {
 
   // 脚下的地、或者自己正待着的家被整块搬走时，跟着一起挪
   shift(dx, dz) {
+    this.leaveSeat();
     this.x += dx;
     this.z += dz;
     this.pos.x += dx;
@@ -379,6 +572,7 @@ export class Resident {
   }
 
   placeNear(w, x, z) {
+    this.leaveSeat();
     if (!walkable(w, x, z)) {
       const path = bfs(w, x, z, (px, pz) => walkable(w, px, pz), 60, true);
       if (path && path.length) {
@@ -391,5 +585,34 @@ export class Resident {
     this.z = z;
     this.pos.set(x - HALF_SIZE + 0.5, groundY(w, x, z), z - HALF_SIZE + 0.5);
     this.path = [];
+  }
+}
+
+// 两个人在路上碰见，停下来面对面说几句，再各走各的。全岛同一时间最多一对
+let chatGap = 6;
+export function mingle(list, dt) {
+  for (const r of list) r.chatRest -= dt;
+  chatGap -= dt;
+  if (chatGap > 0) return;
+  chatGap = 0.5;
+  const free = list.filter((r) => (r.state === 'walk' || r.state === 'idle') && !r.bound && r.chatRest <= 0 && r.scale > 0.9 && r.after !== 'inside' && r.after !== 'perch');
+  for (let i = 0; i < free.length; i++) {
+    for (let j = i + 1; j < free.length; j++) {
+      const a = free[i];
+      const b = free[j];
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.1 || d < 0.3) continue;
+      const len = 3 + Math.random() * 2;
+      for (const [r, s] of [[a, 1], [b, -1]]) {
+        r.state = 'chat';
+        r.timer = len;
+        r.faceGoal = Math.atan2(dx * s, dz * s);
+        r.chatRest = 45 + Math.random() * 45;
+      }
+      chatGap = 9;
+      return;
+    }
   }
 }

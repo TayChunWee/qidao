@@ -15,6 +15,8 @@ export const GROUNDS = ['road', 'garden', 'tree', 'lamp', 'dock', 'well', 'field
 export const AFLOAT = ['dock', 'bridge', 'stilt'];
 // 能走的路：路和小桥。门朝着它开，"顺着路能走到哪儿"也按它算
 export const PATHS = ['road', 'bridge'];
+// 能当院子中心的东西。光秃秃的草地不算，免得盖着盖着无意中就围成了
+export const YARD_HEART = ['garden', 'tree', 'well', 'fountain', 'pavilion', 'orchard'];
 // 朝向固定、正面有门的底层建筑
 const FACED = ['shop', 'workshop', 'windmill', 'greenhouse', 'market', 'library', 'inn'];
 // 只能开在底层的
@@ -470,6 +472,18 @@ export class World {
       }
     }
     return m;
+  }
+
+  // 院子：一格种着、砌着 YARD_HEART 里某样东西的地，上下左右至少三面是房子。
+  // (x, z) 是院子的话，返回房子在哪几面（[0..3] 里的几个），不是就返回 null
+  yardAt(x, z) {
+    const c = this.cell(x, z);
+    if (!c || !c.g || !YARD_HEART.includes(c.g.t)) return null;
+    const sides = [0, 1, 2, 3].filter((d) => {
+      const n = this.cell(x + DIRS[d].x, z + DIRS[d].z);
+      return !!n && !!n.s[0] && STACKS.includes(n.s[0].t);
+    });
+    return sides.length >= 3 ? sides : null;
   }
 
   // 以 (x,z) 为中心、切比雪夫距离 r 以内是否存在满足条件的格子

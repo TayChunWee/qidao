@@ -1,8 +1,19 @@
 // 把一个格子的状态翻译成"零件清单"。纯数据，不依赖渲染。
 // 渲染层按 key 对比新旧清单：新增的零件长出来，消失的零件缩回去。
-// 这里就是"自动生成规则"所在的地方：屋顶、连廊、门、窗、栏杆、烟囱。
+// 这里就是"自动生成规则"所在的地方：屋顶、连廊、门、窗、栏杆、烟囱，还有居民挂出来的东西和院子里的彩旗。
 import { H, DIRS, hash } from './config.js';
 import { SOLO } from './world.js';
+
+// 院子上空拉的那串彩旗。绳子从一面檐口拉到对面檐口，拉在没盖房子的那一边，像个院门，不碰中间的树和凉亭
+function yardRope(w, x, z) {
+  const sides = w.yardAt(x, z);
+  const a = sides.includes(0) && sides.includes(2) ? 0 : 1; // 三面有房子，总有两面是正对着的
+  const tall = [a, a + 2].map((d) => w.heightOf(w.cell(x + DIRS[d].x, z + DIRS[d].z)));
+  const gap = [0, 1, 2, 3].find((d) => !sides.includes(d));
+  // 四面都围上的，偏到南边或西边：默认的镜头从那边看过来
+  const off = gap === undefined ? (a ? 2 : 3) : gap;
+  return { key: 'yard', kind: 'yard', p: { a, off, seed: hash(x, z) % 6 }, y: Math.min(...tall, 2) * H, anim: 'grow' };
+}
 
 export function describeCell(w, x, z, ctx = {}) {
   const c = w.cell(x, z);
@@ -45,6 +56,7 @@ export function describeCell(w, x, z, ctx = {}) {
       // 水井、凉亭、喷泉
       parts.push({ key: 'g', kind: t, p: { seed: hash(x, z) % 4 }, y: 0, anim: 'drop', fall: true });
     }
+    if (ctx.yards && ctx.yards.has(`${x},${z}`)) parts.push(yardRope(w, x, z));
     return parts;
   }
 
@@ -58,6 +70,8 @@ export function describeCell(w, x, z, ctx = {}) {
   if (SOLO[solo]) {
     // 水上小屋的门朝着岸
     parts.push({ key: 'b0', kind: solo, p: { d: solo === 'stilt' ? Math.max(0, door) : c.s[0].d }, y: 0, anim: 'drop', fall: true });
+    const own = solo === 'stilt' && ctx.charms && ctx.charms.get(`${x},${z},0`);
+    if (own) parts.push({ key: 'charm0', kind: 'charm', p: { d: Math.max(0, door), id: own.id, lv: own.lv }, y: 0, anim: 'grow' });
     if ((solo === 'lighthouse' || solo === 'clock') && door >= 0) parts.push({ key: `door${door}`, kind: 'door', p: { d: door, t: 'tower' }, y: 0, anim: 'grow' });
     return parts;
   }
@@ -72,6 +86,16 @@ export function describeCell(w, x, z, ctx = {}) {
     parts.push({ key: `b${i}`, kind: b.t, p: body, y, anim: 'drop', fall: i === 0 });
 
     const g = hash(x, z, i) % 3; // 同一间房的窗户一起亮
+    // 住在这间的人自己的东西（见 charms.js）挂在哪面墙：不挡门、不挡阳台，隔壁没有一样高的房子。
+    // 先挑南、西两面，默认的镜头正好看得见。四面都不行就不挂
+    const own = (b.t === 'room' || b.t === 'tower') && ctx.charms && ctx.charms.get(`${x},${z},${i}`);
+    const cd = own
+      ? [2, 3, 1, 0].find((d) => {
+          const o = w.cell(x + DIRS[d].x, z + DIRS[d].z);
+          return !b.b[d] && !(i === 0 && door === d) && (!o || w.heightOf(o) <= i);
+        }) ?? -1
+      : -1;
+    if (cd >= 0) parts.push({ key: `charm${i}`, kind: 'charm', p: { d: cd, id: own.id, lv: own.lv, on: b.t }, y, anim: 'grow' });
     for (let d = 0; d < 4; d++) {
       if (w.connected(x, z, i, d)) {
         // 相邻同层房间之间长出连廊（只由东、南两侧的格子负责画，避免重复）
@@ -89,7 +113,7 @@ export function describeCell(w, x, z, ctx = {}) {
         parts.push({ key: `door${d}`, kind: 'door', p: { d, t: b.t }, y, anim: 'grow' });
         continue;
       }
-      if (b.t === 'room') parts.push({ key: `w${i}:${d}`, kind: 'win', p: { d, v: hash(x, z, i, d) % 3, g }, y, anim: 'grow' });
+      if (b.t === 'room') parts.push({ key: `w${i}:${d}`, kind: 'win', p: { d, v: d === cd ? 3 : hash(x, z, i, d) % 3, g }, y, anim: 'grow' });
     }
   }
 
@@ -221,7 +245,12 @@ export function thumbParts(id) {
 export function ghostParts(id) {
   switch (id) {
     case 'room':
-      return [{ kind: 'room', p: { tone: 0 } }];
+      // 虚影就是一座带窗带顶的小屋，看着什么放下就是什么。keep：零件自己有朝向，不归零；bare：不描轮廓线
+      return [
+        { kind: 'room', p: { tone: 0 } },
+        ...[0, 1, 2, 3].map((d) => ({ kind: 'win', p: { d, v: 2, g: 0 }, keep: true, bare: true })),
+        { kind: 'roof', p: { lv: 1, tone: 0 }, y: H },
+      ];
     case 'tower':
       return [{ kind: 'tower', p: { lv: 0 } }];
     case 'shop':
