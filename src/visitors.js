@@ -20,6 +20,7 @@ const BOARD_LIMIT = 30; // 旅客往码头走，最多等这么久
 const SPEED = 2.4; // 船速：每秒几格
 const WATER_Y = -0.3; // 船底在水面下多深
 const MAX_GUESTS = 3;
+const POINT_SECS = 20; // 点开旅客以后，他缺的那样模块亮几秒（和点居民一样久）
 
 const own = (o, k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 const keyOf = (h) => `${h.x},${h.z},${h.level}`;
@@ -76,6 +77,23 @@ export function wishOf(key) {
       return t(`g.${form}.say`, type);
     },
   };
+}
+
+// 一个心愿该拿哪样去补。想靠水、图清静的，补什么都没用，得把民宿搬个地方
+const TOOL = { water: 'move', quiet: 'move', garden: 'garden', trees: 'tree', lamp: 'lamp', upstairs: 'inn', terrace: 'terrace' };
+const BESIDE = ['garden', 'trees', 'lamp']; // 要紧挨着民宿的
+function toolFor(w, key, h) {
+  const [form, type] = key.split(':');
+  // 想散步过去的：岛上已经有那样东西了，差的就是路
+  if (type) return form === 'link' && cond.near(type, SIZE).test(w, { x: 0, z: 0 }) ? 'road' : type;
+  return tight(w, key, h) ? 'move' : TOOL[key];
+}
+// 要紧挨着民宿的，四周的空地全摆上也不够：得先腾块地方
+function tight(w, key, h) {
+  if (!BESIDE.includes(key)) return false;
+  const v = w.clone();
+  for (let x = h.x - 1; x <= h.x + 1; x++) for (let z = h.z - 1; z <= h.z + 1; z++) if (v.check(TOOL[key], x, z).ok) v.apply(TOOL[key], x, z, {});
+  return !LODGE[key].test(v, h);
 }
 
 // 挑一个现在还没如愿的心愿：在岛上每一间民宿都不成立的优先，其次是至少在一间不成立的。taken：这一船别人已经提过的
@@ -221,6 +239,8 @@ export class Visitors {
     this.cargo = []; // 还在船上没下来的人
     this.calling = false;
     this.boat = null;
+    this.asked = ''; // 玩家点开了哪一位，正替他亮着该用的模块
+    this.lit = ''; // 亮的是哪样
   }
 
   ids() {
@@ -278,6 +298,56 @@ export class Visitors {
         }
       }
     });
+    // 点开的那位又如了一个愿，或者四周腾出了地方：接着亮下一样，都如愿了就不亮了
+    if (this.asked && this.wants() !== this.lit) this.point();
+  }
+
+  // 点开的那位旅客缺的该拿哪样模块，和他嘴上说的是同一件事（他先说头一个还没如愿的）。没缺的、还没解锁的是 ''
+  wants() {
+    const { world, unlocked } = this.g;
+    const i = this.guests.findIndex((v) => v.id === this.asked);
+    if (i < 0) return '';
+    const { home } = this.results[i] || {};
+    const lack = home && this.guests[i].wishes.find((c) => !c.test(world, home));
+    const tool = home ? (lack ? toolFor(world, lack.key, home) : '') : 'inn';
+    return tool === 'move' || unlocked.has(tool) ? tool : '';
+  }
+
+  point() {
+    this.lit = this.wants();
+    if (!this.lit) this.asked = '';
+    this.g.ui.pointTool(this.lit, !!this.g.tool, POINT_SECS);
+  }
+
+  // 玩家拿起了别的：在忙别的事了，不用再亮着。想挪地方的，拿拆除也算
+  picked(tool) {
+    if (!this.asked || !tool || tool === this.lit || (this.lit === 'move' && tool === 'remove')) return;
+    this.asked = '';
+    this.g.ui.pointTool('');
+  }
+
+  // 一步撤销里旅客的那一份：各人住哪间、尽兴了没有、名字进没进来访名单（图鉴照它点亮）
+  moment() {
+    return this.guests.map((v) => ({ v, roomKey: v.roomKey, done: v.done, seen: this.visited.has(v.id) }));
+  }
+
+  backTo(list) {
+    for (const { v, roomKey, done, seen } of list) {
+      if (!this.guests.includes(v)) continue; // 已经坐船走了的不动
+      v.roomKey = roomKey;
+      v.done = done;
+      if (seen) this.visited.add(v.id);
+      else this.visited.delete(v.id);
+    }
+  }
+
+  // 民宿整栋搬走了：住在里面的旅客跟着走，不然有别间一样合心意的，他会换过去。to：原来的格子 → 新位置
+  moved(to) {
+    for (const v of this.guests) {
+      const [x, z, lv] = (v.roomKey || '').split(',');
+      const dst = to.get(`${x},${z}`);
+      if (dst) v.roomKey = `${dst.x},${dst.z},${lv}`;
+    }
   }
 
   // 摆放前的预览：这一步会让旅客的评价变成什么
@@ -285,7 +355,7 @@ export class Visitors {
     return evaluateGuests(w, this.guests).map((r) => ({ id: r.id, tier: r.tier, bonus: false }));
   }
 
-  // 点旅客的卡片：镜头移到他住的民宿（没房间就移到本人），并让他再说一遍心愿。不是旅客返回 false
+  // 点旅客的卡片：镜头移到他住的民宿（没房间就移到本人），让他再说一遍心愿，缺的那样模块亮起来。不是旅客返回 false
   focus(id) {
     const i = this.guests.findIndex((v) => v.id === id);
     if (i < 0) return false;
@@ -300,7 +370,11 @@ export class Visitors {
     } else {
       g.view.focusOn(v.fig.pos.x, v.fig.pos.z);
     }
-    if (r) v.fig.say(r.text, 5);
+    this.asked = id;
+    this.point();
+    // 他先说的那样要挨着民宿、四周却占满了：说清楚，不然看不懂为什么亮的是搬动
+    const lack = r && r.home && v.wishes.find((c) => !c.test(g.world, r.home));
+    if (r) v.fig.say(r.text + (lack && tight(g.world, lack.key, r.home) ? t('g.tight') : ''), 5);
     return true;
   }
 
@@ -356,7 +430,7 @@ export class Visitors {
           this.phase = 'board';
           this.timer = BOARD_WAIT;
           this.calling = false;
-          g.ui.toast(t('toast.boatBack'), 4);
+          g.ui.toast(t('toast.boatBack'), 4, { wait: true });
         }
         break;
       case 'board':
@@ -435,7 +509,7 @@ export class Visitors {
     this.along = this.berth.far;
     this.phase = 'in';
     this.showBoat();
-    g.ui.toast(t('toast.boatComing'), 3);
+    g.ui.toast(t('toast.boatComing'), 3, { wait: true });
   }
 
   // 靠岸：船上的人下到码头上
@@ -447,7 +521,7 @@ export class Visitors {
     this.cargo = [];
     g.commit('arrive');
     g.audio.arrive();
-    g.ui.toast(t('toast.boatIn', fresh.map((v) => v.spec.name).join(t('g.and'))), 4);
+    g.ui.toast(t('toast.boatIn', fresh.map((v) => v.spec.name).join(t('g.and'))), 4, { wait: true });
     fresh.forEach((v, i) => {
       const r = this.results[this.guests.indexOf(v)];
       if (r) setTimeout(() => v.fig.say(r.text, 8), i * 1400);
@@ -517,7 +591,7 @@ export class Visitors {
     this.calling = false;
     if (byBoat) this.phase = 'home';
     g.commit('arrive');
-    g.ui.toast(byBoat ? t('toast.boatOut', names, happy) : t('toast.guestsGone', names), 5);
+    g.ui.toast(byBoat ? t('toast.boatOut', names, happy) : t('toast.guestsGone', names), 5, { wait: true });
   }
 
   // ---------- 船 ----------
@@ -595,6 +669,7 @@ export class Visitors {
     this.phase = 'away';
     this.timer = FIRST_BOAT;
     this.calling = false;
+    this.asked = '';
     this.hideBoat();
   }
 }

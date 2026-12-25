@@ -10,6 +10,42 @@
 <link rel="icon" type="image/png" sizes="192x192" href="src/icons/icon-192.png">
 <link rel="apple-touch-icon" href="src/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="styles.css">
+<!-- 程序文件，由 tools/check_preload.py 生成 -->
+<link rel="modulepreload" fetchpriority="low" href="src/main.js">
+<link rel="modulepreload" fetchpriority="low" href="src/view.js">
+<link rel="modulepreload" fetchpriority="low" href="src/audio.js">
+<link rel="modulepreload" fetchpriority="low" href="src/game.js">
+<link rel="modulepreload" fetchpriority="low" href="src/perf.js">
+<link rel="modulepreload" fetchpriority="low" href="src/i18n.js">
+<link rel="modulepreload" fetchpriority="low" href="src/vendor/three.module.min.js">
+<link rel="modulepreload" fetchpriority="low" href="src/config.js">
+<link rel="modulepreload" fetchpriority="low" href="src/models.js">
+<link rel="modulepreload" fetchpriority="low" href="src/world.js">
+<link rel="modulepreload" fetchpriority="low" href="src/viewmodel.js">
+<link rel="modulepreload" fetchpriority="low" href="src/anim.js">
+<link rel="modulepreload" fetchpriority="low" href="src/weather.js">
+<link rel="modulepreload" fetchpriority="low" href="src/sea.js">
+<link rel="modulepreload" fetchpriority="low" href="src/wildlife.js">
+<link rel="modulepreload" fetchpriority="low" href="src/glow.js">
+<link rel="modulepreload" fetchpriority="low" href="src/balloons.js">
+<link rel="modulepreload" fetchpriority="low" href="src/music.js">
+<link rel="modulepreload" fetchpriority="low" href="src/wishes.js">
+<link rel="modulepreload" fetchpriority="low" href="src/progression.js">
+<link rel="modulepreload" fetchpriority="low" href="src/residents.js">
+<link rel="modulepreload" fetchpriority="low" href="src/ui.js">
+<link rel="modulepreload" fetchpriority="low" href="src/feedback.js">
+<link rel="modulepreload" fetchpriority="low" href="src/savecode.js">
+<link rel="modulepreload" fetchpriority="low" href="src/visitors.js">
+<link rel="modulepreload" fetchpriority="low" href="src/title.js">
+<link rel="modulepreload" fetchpriority="low" href="src/guide.js">
+<link rel="modulepreload" fetchpriority="low" href="src/lang/zh.js">
+<link rel="modulepreload" fetchpriority="low" href="src/lang/en.js">
+<link rel="modulepreload" fetchpriority="low" href="src/lang/ja.js">
+<link rel="modulepreload" fetchpriority="low" href="src/charms.js">
+<link rel="modulepreload" fetchpriority="low" href="src/habits.js">
+<link rel="modulepreload" fetchpriority="low" href="src/avatars.js">
+<link rel="modulepreload" fetchpriority="low" href="src/showcase.js">
+<!-- /程序文件 -->
 </head>
 <body class="titled">
 <canvas id="scene"></canvas>
@@ -76,6 +112,7 @@
     <div class="s-row test-only" hidden><span class="s-icon" id="ico-wx"></span><span data-i18n="set.wx"></span><div class="seg" id="wx-seg"></div></div>
     <div class="s-row"><span class="s-icon" id="ico-theme"></span><span data-i18n="set.theme"></span><select id="theme"></select></div>
     <div class="s-row phone-only"><span class="s-icon" id="ico-hand"></span><span data-i18n="set.hand"></span><div class="seg" id="hand-seg"></div></div>
+    <div class="s-row"><span class="s-icon" id="ico-mark"></span><span data-i18n="set.marks"></span><div class="seg" id="mark-seg"></div></div>
     <div class="s-row"><span class="s-icon" id="ico-lang"></span><span data-i18n="set.lang"></span><select id="lang"></select></div>
     <div class="s-btns">
       <button class="text-btn plain" id="btn-backup" data-i18n="set.backup"></button>
@@ -93,6 +130,7 @@
   <div id="fps" hidden></div>
   <div class="panel" id="tooltip"></div>
   <div class="panel" id="tutorial" hidden></div>
+  <div class="panel" id="guide" hidden></div>
   <div class="panel" id="feedback" hidden>
     <h3 data-i18n="fb.title"></h3>
     <div class="seg" id="fb-kind"></div>

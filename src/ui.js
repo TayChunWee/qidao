@@ -33,6 +33,7 @@ const ICON = {
   left: svg('<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>'),
   right: svg('<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>'),
   turn: svg('<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>'),
+  mark: svg('<path d="M12 6.5 21 12l-9 5.5L3 12z"/><path d="M12 10v4M10 12h4"/>'),
   hand: svg('<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L3.3 14a1.5 1.5 0 0 1 2.5-1.6L8 15"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c-5 5-5 13 0 18c5-5 5-13 0-18"/>'),
   layers: svg('<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>'),
@@ -67,6 +68,7 @@ const THEME_QUICK = 0.5; // 玩家自己在设置里换的时候
 const PHONE = '(max-width: 700px), (max-height: 500px)';
 // 其中横着拿的那一种（和 styles.css 里横屏那条 @media 一致）。竖着拿的才用单手版式
 const LANDSCAPE = '(max-height: 500px) and (min-width: 560px)';
+const AIM_ROOM = 48; // 工具栏上面给确认条留多高（像素）
 // 图鉴这本书的三种版式（和 styles.css 里 #album[data-mode] 那几条一致）：two 一次看两页；目录每页几列几行头像
 const AL_LAYOUT = { wide: { two: true, cols: 3, rows: 3 }, tall: { two: false, cols: 3, rows: 4 }, flat: { two: true, cols: 4, rows: 2 } };
 const AL_FLIP = 620; // 翻一页用多少毫秒（不短于样式里那几段动画）
@@ -97,6 +99,7 @@ export class UI {
     this.hzPeak = 0;
     this.chrome = '';
     this.openWishId = null;
+    this.quote = null; // 卡片里要写的那句话 { id, line }
     this.wishDetail = $('#wish-detail');
     this.buildToolbar();
     this.buildTop();
@@ -108,6 +111,12 @@ export class UI {
       this.openAlbum();
     });
     this.wishBox.appendChild(this.arrival);
+    // 横着拿的手机上，头像那一排夹在等级和居民数中间，要给两头让出多宽（字数随语言和人数变）
+    if (window.ResizeObserver) {
+      for (const [el, name] of [[this.arrival, '--arrival-w'], [$('#prosper'), '--prosper-w']]) {
+        new ResizeObserver(() => document.body.style.setProperty(name, `${el.offsetWidth}px`)).observe(el);
+      }
+    }
     this.watchWishBox();
     this.albumFresh = false;
     this.albumNew = new Set(); // 图鉴里刚点亮、玩家还没翻到过的人
@@ -115,6 +124,8 @@ export class UI {
     this.tagEls = new Map();
     this.hint = $('#hint');
     this.toastEl = $('#toast');
+    this.toastOn = null; // 正露着的那条带按钮的提示
+    this.toastQueue = []; // 等它收起来以后再露的
     this.tooltip = $('#tooltip');
     $('#btn-start').addEventListener('click', () => h.start());
     this.wishDetail.addEventListener('click', () => this.openWish(null));
@@ -162,6 +173,7 @@ export class UI {
     this.setNowPlaying(this.nowTrack, this.nowResting);
 
     for (const b of $('#hand-seg').children) b.textContent = t(`hand.${b.dataset.hand}`);
+    for (const b of $('#mark-seg').children) b.textContent = t(`marks.${b.dataset.v}`);
     for (const b of $('#quality-seg').children) b.textContent = t(`q.${b.dataset.v}`);
     for (const b of $('#season-seg').children) b.textContent = t('season', +b.dataset.v);
     for (const b of $('#wx-seg').children) b.textContent = t(`wx.${b.dataset.v}`);
@@ -181,8 +193,10 @@ export class UI {
       w.el.querySelector('.wish-text').textContent = w.spec.wish;
     }
     for (const b of this.bubbleEls.values()) b.shown = '';
+    this.quote = null; // 还是上一种语言写的
     if (this.lastArrival) this.setArrival(...this.lastArrival);
     if (this.tutRender) this.tutRender();
+    this.renderGuide();
   }
 
   // ---------- 工具栏 ----------
@@ -371,14 +385,16 @@ export class UI {
     this.tab = id;
     for (const [k, el] of this.tabEls) {
       el.classList.toggle('on', k === id);
-      if (k === id) el.classList.remove('fresh');
+      if (k === id) el.classList.remove('fresh', 'want-hit');
     }
     for (const m of MODULES) this.toolEls.get(m.id).hidden = m.tab !== id;
+    const want = this.toolBar.querySelector('.want-hit');
     // 换了一页：从头看起；这一页里有刚解锁的就直接滚到它那儿
     const bar = this.toolBar;
     this.barGoal = null;
     bar.scrollLeft = 0;
     this.revealFresh();
+    if (want) this.revealTool(want); // 翻到这一页就是为了它
     this.syncBar();
   }
 
@@ -389,8 +405,11 @@ export class UI {
     const r = el.getBoundingClientRect();
     const br = bar.getBoundingClientRect();
     const pad = 40; // 两头淡出的那一段不算看得见
-    if (r.left < br.left + pad) this.scrollBar(bar.scrollLeft - (br.left + pad - r.left));
-    else if (r.right > br.right - pad) this.scrollBar(bar.scrollLeft + (r.right - (br.right - pad)));
+    const from = this.barGoal ?? bar.scrollLeft; // 正滚着的（刚解锁的模块在另一头）：按滚完以后的位置算
+    const left = r.left - (from - bar.scrollLeft);
+    const right = left + r.width;
+    if (left < br.left + pad) this.scrollBar(from - (br.left + pad - left));
+    else if (right > br.right - pad) this.scrollBar(from + (right - (br.right - pad)));
   }
 
   // 当前这一页里刚解锁的模块如果在外面，滚过去让玩家看见
@@ -426,7 +445,7 @@ export class UI {
     for (const [k, el] of this.toolEls) {
       el.classList.toggle('on', k === id);
       if (k !== id) continue;
-      el.classList.remove('fresh');
+      el.classList.remove('fresh', 'want-hit');
       // 选中的模块如果在外面或者压在淡出的边上，把它挪进来
       this.revealTool(el);
     }
@@ -440,6 +459,7 @@ export class UI {
     document.body.classList.toggle('touch', on);
     this.tooltip.classList.remove('show');
     if (this.tutRender) this.tutRender();
+    this.renderGuide();
   }
 
   // 工具栏上方的那一条。s 为空就收起；text 一句话，bad 标红，rot、cancel 要不要转向和取消按钮，ok 是确认按钮上的字
@@ -502,7 +522,6 @@ export class UI {
         for (const b of cams) $('#cams').appendChild(b);
       } else {
         const ui = $('#ui');
-        this.wishBox.appendChild(this.arrival);
         ui.insertBefore(this.wishBox, this.wishDetail);
         ui.insertBefore(this.toastEl, this.hint.nextSibling);
         wrap.insertBefore(this.aimBar, row);
@@ -513,8 +532,14 @@ export class UI {
       this.aimKey = '';
       if (this.lastAim) this.setAim(this.lastAim);
     }
+    // 居民数那颗：横着拿的手机上放在头像那一排的右头，不跟着滑，也不压住头像；电脑上排在愿望卡片里
+    if (!dock) {
+      if (this.sideways) $('#ui').insertBefore(this.arrival, this.wishBox);
+      else if (this.arrival.parentNode !== this.wishBox) this.wishBox.appendChild(this.arrival);
+    }
     this.renderWishDetail();
     if (this.tutRender) this.tutRender();
+    this.renderGuide();
   }
 
   setQuality(mode) {
@@ -557,6 +582,40 @@ export class UI {
     }, 3000);
   }
 
+  // 手机上小岛没被界面盖住的那一块：上面到愿望卡（横屏时不算，它只占左边一角），下面到头像或者模块栏。
+  // byCard：横屏时也让开愿望卡，只算它右边的（卡上那句话说的就是岛上某一间，不能把那间压住）
+  openArea(byCard = false) {
+    const h = window.innerHeight;
+    const a = { l: 0, r: window.innerWidth, t: 0, b: h };
+    const list = ['#prosper', '#topbar', '#wishes', '#tabrow', '#toolbar'];
+    if (h > 500) list.push('#wish-detail');
+    list.push('#guide');
+    for (const q of list) {
+      const r = $(q) && $(q).getBoundingClientRect();
+      if (!r || !r.height) continue;
+      // 靠在左边的：电脑上竖着排的愿望卡片，横着拿的手机上的引路
+      if ((q === '#wishes' && !this.phone.matches) || (q === '#guide' && this.sideways)) a.l = Math.max(a.l, r.right);
+      else if (r.top + r.height / 2 < h / 2) a.t = Math.max(a.t, r.bottom);
+      else a.b = Math.min(a.b, r.top);
+    }
+    if (byCard && this.sideways) a.l = Math.max(a.l, this.wishDetail.getBoundingClientRect().right);
+    if (this.touch && !this.dock) a.b -= AIM_ROOM; // 除了竖着拿的手机，摆放的确认条都浮在工具栏上面。鼠标用不着它
+    return a;
+  }
+
+  // 是不是横着拿的手机
+  get sideways() {
+    return this.phone.matches && this.land.matches;
+  }
+
+  // 岛上正标着谁缺的东西。手机上地方小：别人的话先不冒出来；armed：已经照着拿起模块了，他自己的话和愿望卡也让开
+  setMarking(id, armed = false) {
+    document.body.classList.toggle('marking', !!id);
+    document.body.classList.toggle('armed', !!id && armed);
+    for (const [k, b] of this.bubbleEls) b.el.classList.toggle('who', k === id);
+    if (id && armed && this.phone.matches) this.openWish(null);
+  }
+
   renderWishDetail() {
     const box = this.wishDetail;
     const w = this.phone.matches ? this.wishEls.get(this.openWishId) : null;
@@ -569,6 +628,12 @@ export class UI {
     box.className = `panel${has('guest')}${has('has-bonus')}${has('bonus-done')}${has('up')}${has('down')}${box.classList.contains('fade') ? ' fade' : ''}`;
     box.innerHTML = '';
     box.appendChild(w.el.querySelector('.wish-body').cloneNode(true));
+    if (this.quote && this.quote.id === this.openWishId) {
+      const say = document.createElement('div');
+      say.className = 'wish-say';
+      say.textContent = this.quote.line;
+      box.firstChild.appendChild(say);
+    }
     box.hidden = false;
     // 头像那一排里标签是藏着的，量不到宽度：在这里展开以后再量
     if (has('up') || has('down')) box.querySelector('.wish-top').style.setProperty('--pill', `${box.querySelector('.wish-preview').offsetWidth}px`);
@@ -630,6 +695,16 @@ export class UI {
       if (!b) return;
       this.h.clickSound();
       this.h.setHand(b.dataset.hand);
+    });
+    // 点居民时，岛上标不标出能放的地方：只在前几级、一直、从不
+    $('#ico-mark').innerHTML = ICON.mark;
+    const marks = $('#mark-seg');
+    marks.innerHTML = ['early', 'always', 'never'].map((v) => `<button data-v="${v}"></button>`).join('');
+    marks.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.h.clickSound();
+      this.h.setMarks(b.dataset.v);
     });
     // 设置开着的时候，点它以外的地方就关掉
     $('#shade').addEventListener('click', () => (panel.hidden = true));
@@ -934,7 +1009,7 @@ export class UI {
       `<div class="wish-text">${spec.wish}</div><div class="wish-need"></div><div class="wish-bonus"></div><div class="wish-preview"></div></div>`;
     el.addEventListener('click', () => {
       this.h.focusResident(spec.id);
-      this.openWish(this.openWishId === spec.id ? null : spec.id);
+      this.openWish(spec.id); // 已经开着的也重新露三秒：开局那张是自己弹出来的，再点一下多半是想看，不是想收。要收点卡片
     });
     // 单手版式里那行"居民数"不在这个盒子里
     if (this.arrival.parentNode === this.wishBox) this.wishBox.insertBefore(el, this.arrival);
@@ -943,7 +1018,7 @@ export class UI {
     const b = document.createElement('div');
     b.className = 'bubble';
     $('#bubbles').appendChild(b);
-    this.bubbleEls.set(spec.id, { el: b, text: '', shown: '', spec });
+    this.bubbleEls.set(spec.id, { el: b, text: '', shown: '', spec, up: 0, fresh: true });
     if (animate) requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
 
@@ -1031,6 +1106,7 @@ export class UI {
       if (r.guest) el.querySelector('.wish-text').textContent = r.wish;
       el.querySelectorAll('.pips i').forEach((p, i) => p.classList.toggle('on', i < 3 ? i < r.tier : w.bonus));
       el.querySelector('.wish-need').innerHTML = r.need.map((n) => `<span>${n}</span>`).join('');
+      el.classList.toggle('full', !!r.full); // 头一条是“得再盖一处”：电脑上收着的卡片也要露出第二条，不然不知道盖什么样的
       el.classList.toggle('has-bonus', !!r.bonus);
       el.classList.toggle('bonus-done', w.bonus);
       el.querySelector('.wish-bonus').innerHTML = r.bonus ? `<em>${t(w.bonus ? 'wish.bonusDone' : 'wish.bonus')}</em>${r.bonus.text}` : '';
@@ -1090,6 +1166,7 @@ export class UI {
       if (go) {
         this.closeAlbum();
         this.h.focusResident(go.dataset.id);
+        this.openWish(go.dataset.id); // 手机上那张卡片也换成他的，不然标着他的地方、写着别人的话
         return;
       }
       const cell = e.target.closest('.al-cell');
@@ -1421,6 +1498,11 @@ export class UI {
         w.el.querySelector('.wish-top').style.setProperty('--pill', `${tag.offsetWidth}px`);
       }
     }
+    // 手机上头像排成一行，人多了要左右滑：这一步会影响到的人（先看会变差的）自己滑进来，不用玩家去找
+    if (this.touch && preview) {
+      const first = this.wishBox.querySelector('.wish.down') || this.wishBox.querySelector('.wish.up');
+      if (first) first.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    }
     if (this.openWishId) this.renderWishDetail();
   }
 
@@ -1434,12 +1516,24 @@ export class UI {
     el.classList.add('celebrate');
   }
 
+  // 这位居民想让玩家注意到他：头像（卡片）亮一圈金边，不在眼前就滑进来。点开或者过一会儿就收
+  beckon(id) {
+    clearTimeout(this.beckonTimer);
+    for (const w of this.wishEls.values()) w.el.classList.remove('beckon');
+    const w = this.wishEls.get(id);
+    if (!w) return;
+    w.el.classList.add('beckon');
+    w.el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    this.beckonTimer = setTimeout(() => this.beckon(''), 9000);
+  }
+
   setBubble(id, text, x, y) {
     const b = this.bubbleEls.get(id);
     if (!b) return;
     if (!text) {
       if (b.text) {
         b.text = b.shown = '';
+        b.fresh = true;
         b.el.classList.remove('show');
       }
       return;
@@ -1450,17 +1544,63 @@ export class UI {
       b.el.innerHTML = `<b>${b.spec.name}</b>${text}`;
       b.el.classList.add('show');
       // 尺寸只在文字变了的时候量一次，不要每帧都逼浏览器重新排版
+      // 折了行的，框收窄到刚好包住最长那一行，少挡一点岛
+      b.el.style.width = '';
+      const words = document.createRange();
+      words.selectNodeContents(b.el);
+      const { paddingLeft, paddingRight } = getComputedStyle(b.el);
+      b.el.style.width = `${Math.ceil(words.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight)) + 1}px`;
       b.w = b.el.offsetWidth;
       b.h = b.el.offsetHeight;
     }
-    const px = Math.min(window.innerWidth - b.w - 8, Math.max(8, x + 6));
-    const py = Math.max(8, y - b.h - 6);
-    b.el.style.transform = `translate(${px}px, ${py}px)`;
+    b.x = Math.min(window.innerWidth - b.w - 8, Math.max(8, x + 6));
+    b.y = y - b.h - 6;
+  }
+
+  // 这一帧要显示的气泡都报上来以后（setBubble）一起摆：挨在一起说话的，上面那个再往上让，不然字叠着字谁的都看不清。
+  // 让多少是慢慢变的，两个人走着走着换了高低，气泡也不会跳
+  placeBubbles() {
+    const list = [...this.bubbleEls.values()].filter((b) => b.text).sort((a, b) => b.y - a.y);
+    const GAP = 4;
+    const hit = (b, o) => Math.abs(b.x + b.w / 2 - o.x - o.w / 2) < (b.w + o.w) / 2 + GAP && b.at + b.h + GAP > o.at && b.at < o.at + o.h + GAP;
+    // 摆好的（done）不动，后来的让；让开这个可能又碰上那个，让到谁都不碰为止
+    const clear = (b, done, go) => {
+      for (let n = done.length; n > 0; n--) {
+        const o = done.find((q) => hit(b, q));
+        if (!o) return;
+        b.at = go(o);
+      }
+    };
+    list.forEach((b, i) => {
+      b.at = b.y;
+      clear(b, list.slice(0, i), (o) => o.at - b.h - GAP);
+    });
+    // 顶到屏幕上沿没处让了：从最上面那个起，底下的依次往下挪
+    list.sort((a, b) => a.at - b.at).forEach((b, i) => {
+      b.at = Math.max(8, b.at);
+      clear(b, list.slice(0, i), (o) => o.at + o.h + GAP);
+    });
+    for (const b of list) {
+      const up = b.y - b.at;
+      b.up = b.fresh ? up : b.up + (up - b.up) * 0.18;
+      b.fresh = false;
+      b.el.style.transform = `translate(${b.x}px, ${Math.max(8, b.y - b.up)}px)`;
+    }
+  }
+
+  // 手机上标记和气泡会撞在一起：点居民时他说的那句写进上方的卡片里（renderWishDetail）。line 为空就不写
+  setQuote(id, line) {
+    this.quote = line ? { id, line } : null;
+    if (this.openWishId === id) this.renderWishDetail();
   }
 
   // ---------- 认房子 ----------
 
   // 顶栏上"住户标签"那个开关亮不亮
+  setMarksMode(mode) {
+    for (const b of $('#mark-seg').children) b.classList.toggle('on', b.dataset.v === mode);
+  }
+
   setTagsOn(on) {
     const b = $('#btn-tags');
     b.classList.toggle('on', on);
@@ -1881,50 +2021,52 @@ export class UI {
     el.hidden = false;
   }
 
-  // action：提示条上带一颗按钮（{ label, run }），这时提示条才点得到。once：过期就算了，不用再补一次。
+  // action：提示条上带一颗按钮（{ label, run }），这时提示条才点得到。once：过期就算了，不用再补一次；
+  // wait：有别的带按钮的正露着，就排在它后面，不去顶它。谁上岛了、换季了这些自己冒出来的消息没有按钮，也带上 wait：
+  // 手机上的“撤销”只露几秒，给顶掉就反悔不了了。
   // 带按钮的那条要是露了没几秒就被别的提示顶掉（比如正好有居民的评价变了），等顶它的那条收起来以后再露一次，只补这一次
-  toast(text, seconds = 1.8, action = null) {
+  toast(text, seconds = 1.8, action = null, came = false) {
     const el = this.toastEl;
-    const k = this.toastKeep;
-    this.toastUndo = !!action && !!action.undo;
-    if (action && action.once) this.toastKeep = null;
-    else if (action) {
-      if (!k || k.text !== text) this.toastKeep = { text, seconds, action, at: performance.now(), back: false, came: false };
-    } else if (k && !k.came && el.classList.contains('show') && el.classList.contains('act') && performance.now() - k.at < 6000) {
-      k.back = true;
+    const shown = el.classList.contains('show');
+    const on = shown ? this.toastOn : null; // 正露着的、带按钮的那条
+    if (action && action.wait && ((on && on.text !== text) || (shown && this.toastUndo))) {
+      this.toastQueue.push({ text, seconds, action });
+      return;
     }
+    if (action && !action.label) action = null;
+    if (on && !on.came && on.text !== text && performance.now() - on.at < 6000) this.toastQueue.push({ ...on, came: true });
+    this.toastOn = action && !action.once ? { text, seconds, action, at: performance.now(), came } : null;
+    this.toastUndo = !!action && !!action.undo;
     el.textContent = text;
     el.classList.toggle('act', !!action);
     if (action) {
       const b = document.createElement('button');
       b.textContent = action.label;
       b.addEventListener('click', () => {
-        this.toastKeep = null;
-        el.classList.remove('show', 'act');
+        this.endToast();
         action.run();
       });
       el.appendChild(b);
     }
     el.classList.add('show');
     clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => this.endToast(), seconds * 1000);
+  }
+
+  // 这一条收起来；后面还排着的，隔一小会儿接着露
+  endToast() {
+    this.toastEl.classList.remove('show');
+    this.toastUndo = false;
+    clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
-      el.classList.remove('show');
-      const keep = this.toastKeep;
-      if (!keep || !keep.back) return;
-      this.toastTimer = setTimeout(() => {
-        keep.back = false;
-        keep.came = true;
-        this.toast(keep.text, keep.seconds, keep.action);
-      }, 400);
-    }, seconds * 1000);
+      const next = this.toastQueue.shift();
+      if (next) this.toast(next.text, next.seconds, next.action, next.came);
+    }, 400);
   }
 
   // 又动了别的东西：还露着的那条“拆掉了 [撤销]”收起来，不然点下去撤掉的是后来那一步
   dropUndoToast() {
-    if (!this.toastUndo) return;
-    this.toastUndo = false;
-    clearTimeout(this.toastTimer);
-    this.toastEl.classList.remove('show', 'act');
+    if (this.toastUndo) this.endToast();
   }
 
   hideStart() {
@@ -1999,5 +2141,64 @@ export class UI {
     box.hidden = false;
     this.tutRender = render; // 说明开着的时候换语言，要重画这一步
     render();
+  }
+
+  // 点了某位居民：他还缺的那样东西在工具栏里亮一会儿（secs 秒）。busy：手里正拿着东西，不替玩家翻页，只亮它所在的分页
+  pointTool(id, busy, secs = 0) {
+    clearTimeout(this.pointTimer);
+    for (const el of document.querySelectorAll('.want-hit')) el.classList.remove('want-hit');
+    const m = MODULES.find((x) => x.id === id);
+    const tab = m ? m.tab : id === 'paint' ? 'paint' : ''; // 'paint'：哪种颜色都行，只指到粉刷那一页
+    const on = (!!tab || id === 'move') && !this.guide; // 引路正指着别的按钮：只亮一处
+    document.body.classList.toggle('pointing', on);
+    if (!on) return;
+    if (tab && tab !== this.tab && !busy) this.h.setTab(tab, true);
+    if (tab && (tab !== this.tab || !m)) this.tabEls.get(tab).classList.add('want-hit');
+    if (m || id === 'move') {
+      this.toolEls.get(id).classList.add('want-hit');
+      this.revealTool(this.toolEls.get(id));
+    }
+    this.pointTimer = setTimeout(() => this.pointTool(''), secs * 1000);
+  }
+
+  // 要标的格子全被楼挡着：把该按的转镜头按钮也圈亮。dir：-1 左、1 右、0 不用转
+  pointCam(dir) {
+    $('#cam-left').classList.toggle('want-hit', dir < 0);
+    $('#cam-right').classList.toggle('want-hit', dir > 0);
+  }
+
+  // 新手引路（guide.js）：一句为什么、一句怎么做，再把该点的按钮圈亮。g 为空就收起。
+  // why、how：文字的键；tool 该拿哪样模块；cam 该往哪边转镜头；who 说的是哪位居民；end 跳过或看完
+  setGuide(g) {
+    // 要拿的模块不在眼前这一页，就先指它所在的分页
+    const tab = g && g.tool ? MODULES.find((m) => m.id === g.tool).tab : '';
+    const key = g ? [g.why, g.how, g.once, g.tool, tab === this.tab, g.cam].join() : '';
+    if (key === this.guideKey) return;
+    this.guideKey = key;
+    this.guide = g;
+    const hit = !g ? null : g.cam ? $(g.cam < 0 ? '#cam-left' : '#cam-right') : !g.tool ? null : tab === this.tab ? this.toolEls.get(g.tool) : this.tabEls.get(tab);
+    for (const el of document.querySelectorAll('.guide-hit')) if (el !== hit) el.classList.remove('guide-hit');
+    if (hit) {
+      hit.classList.add('guide-hit');
+      this.revealTool(hit);
+    }
+    for (const [id, w] of this.wishEls) w.el.classList.toggle('guide-who', !!g && g.who === id);
+    this.guideHit = hit && g.tool ? (tab === this.tab ? `name.${g.tool}` : `tab.${tab}`) : '';
+    this.renderGuide();
+  }
+
+  renderGuide() {
+    const box = $('#guide');
+    const g = this.guide;
+    box.hidden = !g;
+    document.body.classList.toggle('guiding', !!g);
+    if (!g) return;
+    const how = t(g.how, { touch: this.touch, once: g.once, phone: this.phone.matches, name: this.guideHit ? t(this.guideHit) : '' });
+    const dots = Array.from({ length: g.parts }, (_, k) => `<i class="${k <= g.part ? 'on' : ''}"></i>`).join('');
+    box.innerHTML = `<div class="guide-say" role="status"><b>${t(g.why, ...g.names.map((n) => t(n)))}</b><p>${how}</p><span class="dots" aria-hidden="true">${dots}</span></div><button class="${g.last ? 'tut-next' : 'tut-skip'}">${t(g.last ? 'guide.ok' : 'tut.skip')}</button>`;
+    box.querySelector('button').addEventListener('click', () => {
+      this.h.clickSound();
+      g.end();
+    });
   }
 }
