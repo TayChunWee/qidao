@@ -112,18 +112,27 @@ music/              BGM（CC0、クレジット参照）
 src/
   main.js           エントリーポイント
   game.js           全体をつなぐ：ツール、入力、もどす、保存、住人の到着、レベルアップ
+  config.js         共通の定数、色、パーツの定義
   world.js          ゲームの状態と配置ルール（描画なし）
   wishes.js         住人とその願い
   progression.js    繁栄度、島レベル、解放
+  guide.js          最初の数分の案内（一度にひとつずつ）
   visitors.js       船と旅人
   viewmodel.js      マス → 部品リスト（自動生成ルール）
   models.js         コードで生成するモデル
+  charms.js         住人が家の外壁に飾る持ち物
   view.js           シーン、カメラ、ライト、昼夜、クリック判定
+  anim.js           小さなトゥイーン管理
   sea.js            海のシェーダー
   weather.js        雨、雪、落ち葉、花びら
+  glow.js           夜の明かりとホタル
   wildlife.js       魚と鳥
+  balloons.js       レベルアップで飛ばす風船
   residents.js      島を歩きまわる住人たち
+  habits.js         住人の一日の過ごし方
   avatars.js        コードで描く似顔絵
+  title.js          タイトル画面のうしろの島
+  showcase.js       その島のセーブコード
   audio.js          合成の効果音、波の音、選べる合成 BGM
   music.js          BGM プレイヤー
   perf.js           フレームレート上限と自動解像度

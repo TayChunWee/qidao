@@ -112,18 +112,27 @@ music/              背景音乐（CC0，见“鸣谢”）
 src/
   main.js           入口
   game.js           把各部分接在一起：工具、输入、撤销、存档、居民到来、升级
+  config.js         全局常量、颜色和模块定义
   world.js          游戏状态和摆放规则（不涉及渲染）
   wishes.js         居民和他们的心愿
   progression.js    繁荣度、岛屿等级和解锁
+  guide.js          新手引路，一次说一件事
   visitors.js       船和旅客
   viewmodel.js      格子 → 零件清单（自动生成规则）
   models.js         用代码生成的模型
+  charms.js         居民摆在自家外墙上的小物件
   view.js           场景、镜头、光照、昼夜、拾取
+  anim.js           补间动画
   sea.js            海面着色器
   weather.js        雨、雪、落叶和花瓣
+  glow.js           夜里的暖光和萤火虫
   wildlife.js       鱼和鸟
+  balloons.js       升级时放飞的气球
   residents.js      在岛上走动的小人
+  habits.js         居民的作息和习惯
   avatars.js        用代码画的头像
+  title.js          开始画面后面那座住满人的岛
+  showcase.js       开始画面那座岛的存档码
   audio.js          合成的音效、海浪声和可选的合成音乐
   music.js          背景音乐播放
   perf.js           帧率上限和自动分辨率

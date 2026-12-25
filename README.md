@@ -112,18 +112,27 @@ music/              background music (CC0, see Credits)
 src/
   main.js           entry point
   game.js           ties everything together: tools, input, undo, saving, arrivals, levels
+  config.js         shared constants, colours and piece definitions
   world.js          game state and placement rules (no rendering)
   wishes.js         residents and their wishes
   progression.js    prosperity, island levels and unlocks
+  guide.js          first-minutes guide, one step at a time
   visitors.js       boats and travellers
   viewmodel.js      tile → list of parts (the auto-build rules)
   models.js         procedural meshes
+  charms.js         residents' own belongings on their outside walls
   view.js           scene, camera, lighting, day and night, picking
+  anim.js           small tween manager
   sea.js            sea shader
   weather.js        rain, snow, falling leaves and petals
+  glow.js           warm lights at night and fireflies
   wildlife.js       fish and birds
+  balloons.js       balloons released on level-up
   residents.js      little people walking around the island
+  habits.js         residents' daily routines
   avatars.js        portraits drawn in code
+  title.js          living island behind the title screen
+  showcase.js       save code of that title-screen island
   audio.js          synthesised sound effects, waves and optional synth music
   music.js          music player
   perf.js           frame-rate cap and automatic resolution
