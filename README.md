@@ -70,7 +70,7 @@ Everyone who has lived on your island, and every traveller who had a great time,
 | Quick select | <kbd>1</kbd>–<kbd>9</kbd>, <kbd>Shift</kbd> + number for 10 and up | — |
 | Move an area | <kbd>M</kbd>, drag a box, then <kbd>Enter</kbd> to confirm | Move button |
 | Remove | <kbd>X</kbd> or <kbd>Delete</kbd> | Remove button |
-| Undo / redo | <kbd>Z</kbd> / <kbd>Y</kbd> (or <kbd>Shift</kbd> + <kbd>Z</kbd>) | Undo / redo buttons |
+| Undo / redo | <kbd>Z</kbd> / <kbd>Y</kbd> (or <kbd>Shift</kbd> + <kbd>Z</kbd>) | **Undo** in the message that pops up after you remove something, drag out a row, or place or move something that makes a resident less happy. No redo |
 | Cancel | <kbd>Esc</kbd> | Tap the tool again |
 
 A short tutorial walks you through the basics on first launch, and **Settings › FAQ** answers the common questions (frame rate, saves, lag, sound).

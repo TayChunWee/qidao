@@ -70,7 +70,7 @@
 | 快捷选择 | <kbd>1</kbd>–<kbd>9</kbd>，第 10 个往后按住 <kbd>Shift</kbd> 再按数字 | — |
 | 搬动一片区域 | <kbd>M</kbd>，框选后拖动，<kbd>Enter</kbd> 确认 | “搬动”按钮 |
 | 拆除 | <kbd>X</kbd> 或 <kbd>Delete</kbd> | “拆除”按钮 |
-| 撤销 / 重做 | <kbd>Z</kbd> / <kbd>Y</kbd>（或 <kbd>Shift</kbd> + <kbd>Z</kbd>） | 撤销 / 重做按钮 |
+| 撤销 / 重做 | <kbd>Z</kbd> / <kbd>Y</kbd>（或 <kbd>Shift</kbd> + <kbd>Z</kbd>） | 拆除、拖着铺一排，或者摆放、搬动让哪位居民变得不满意以后，弹出的提示里带“撤销”；没有重做 |
 | 取消 | <kbd>Esc</kbd> | 再点一下当前工具 |
 
 第一次打开会有一段简短的教程。**设置 › 常见问题**里解答了帧率、存档、卡顿、没声音等常见问题。
