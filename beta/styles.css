@@ -164,6 +164,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .wish-need { font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
 .wish-need span { display: block; }
 .wish-need span::before { content: "· "; }
+/* 手机上点开的卡片里，他自己说的那句（岛上正亮着标记，不冒气泡） */
+.wish-say { margin-top: 5px; font-size: 13px; line-height: 1.45; color: var(--accent-ink); }
+.wish-say::before { content: "“"; }
+.wish-say::after { content: "”"; }
+:lang(ja) .wish-say::before { content: "「"; }
+:lang(ja) .wish-say::after { content: "」"; }
 
 /* 新想法：第四颗圆点和卡片上多出来的一行 */
 .pips i.star { display: none; border-radius: 3px; transform: rotate(45deg) scale(0.82); }
@@ -250,6 +256,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .clock-icon.moon { color: #8f9ad0; }
 .clock-season { margin-right: -2px; font-weight: 800; color: var(--accent-ink); }
 /* 画质选"低"的时候，界面的毛玻璃效果也关掉：它在弱一些的显卡上很费 */
+/* 没有毛玻璃垫着，面板后面的字会清清楚楚透上来：底色调到几乎不透 */
+body.lowfx { --paper: rgba(var(--paper-rgb), 0.97); }
 body.lowfx * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .s-row.test-only[hidden] { display: none; }
 /* 只在测试版出现的开关：名字单独一行，按钮在下面占满，英文的四个季节名才排得下 */
@@ -668,6 +676,7 @@ input[type="range"] { flex: 1; min-width: 0; height: 22px; accent-color: var(--a
 .tool.locked .need em { font-style: normal; }
 .tool.locked:hover img { transform: none; }
 .tool.fresh { box-shadow: 0 0 0 2px var(--gold); animation: fresh 1.3s ease-in-out infinite; }
+body.pointing .tool.fresh:not(.want-hit) { box-shadow: none; animation: none; } /* 正指着某样模块给居民用：刚解锁的那圈先收起来，免得两处都像在叫人点 */
 @keyframes fresh { 50% { box-shadow: 0 0 0 2px var(--gold), 0 0 14px 3px rgba(242, 194, 97, 0.7); } }
 .tool:hover { transform: translateY(-3px); background: rgba(var(--raise-rgb), 0.7); }
 .tool:hover img { transform: scale(1.08); }
@@ -733,6 +742,9 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
   opacity: 0; transition: opacity 0.2s, transform 0.3s var(--spring);
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* 要折行的短句，各行差不多长：不然常常只剩一两个字掉在最后一行（手机气泡里三成多是这样）。日文再按词组断开 */
+#toast, .bubble, .wish-text, .wish-need span, .wish-say, .wish-bonus, #guide :is(b, p), #tutorial p, #notice p { text-wrap: balance; }
+:lang(ja) :is(#toast, .bubble, .wish-text, .wish-need span, .wish-say, .wish-bonus, #guide b, #guide p, #tutorial p, #notice p) { word-break: auto-phrase; }
 /* 和存档有关的大事：留在画面上方，要自己关掉 */
 #notice {
   position: absolute; left: 50%; top: 76px; transform: translateX(-50%); z-index: 4; pointer-events: auto;
@@ -745,7 +757,7 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 #notice .go { background: var(--accent-btn); color: #fff; }
 /* 带按钮的提示条：字多，限一限宽度；只有显示着的时候才点得到 */
 #toast.act { display: flex; align-items: center; gap: 12px; max-width: min(480px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; line-height: 1.5; text-align: left; }
-#toast.act.show { pointer-events: auto; }
+#toast.act.show button { pointer-events: auto; } /* 只有按钮接点击：提示停留的十几秒里，后面的小岛照样点得着 */
 #toast button { flex: none; padding: 6px 14px; border-radius: 13px; background: #fff8ec; color: #5a463c; font-size: 12px; font-weight: 700; white-space: nowrap; }
 #toast button:hover { background: #fff; }
 
@@ -792,6 +804,24 @@ body.touch #tooltip.show { transition: opacity 0.14s, transform 0.2s var(--sprin
 .tut-next { padding: 7px 18px; border-radius: 14px; background: var(--accent-btn); color: #fff; font-weight: 700; box-shadow: 0 3px 0 var(--accent-btn-deep); transition: transform 0.15s var(--spring); }
 .tut-next:hover { transform: translateY(-1px); }
 .tut-next:active { transform: translateY(2px); box-shadow: none; }
+
+/* 新手引路：小小一条，只说眼前这一步；翻开整套说明时让开 */
+#guide { position: absolute; left: 50%; bottom: calc(var(--tool) + 104px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: min(400px, 94vw); padding: 10px 12px 11px 18px; animation: rise 0.4s var(--spring); }
+#guide[hidden], #tutorial:not([hidden]) + #guide { display: none; }
+#wish-detail:not([hidden]) ~ #guide { visibility: hidden; } /* 手机上点开了某位居民的愿望：它也在顶上，先让它露三秒 */
+#guide b { font-size: 15px; line-height: 1.4; }
+#guide p { font-size: 13px; color: var(--ink-soft); }
+#guide .guide-say { flex: 1; min-width: 0; }
+#guide .dots { margin-top: 7px; }
+#guide button { flex: none; white-space: nowrap; }
+/* 该点的按钮：亮一圈金边 */
+.guide-hit, .tool.guide-hit, .tab.guide-hit, .want-hit, .tool.want-hit, .tab.want-hit { box-shadow: 0 0 0 3px var(--gold); animation: guide-hit 1.1s ease-in-out infinite; }
+@keyframes guide-hit { 50% { box-shadow: 0 0 0 3px var(--gold), 0 0 16px 6px rgba(242, 194, 97, 0.85); } }
+/* 居民自己开口请玩家看一眼：头像外面的金边慢慢亮、慢慢暗 */
+.wish.beckon { box-shadow: var(--shadow), 0 0 0 2px var(--gold); animation: beckon 1.6s ease-in-out infinite; }
+@keyframes beckon { 50% { box-shadow: var(--shadow), 0 0 0 3px var(--gold), 0 0 14px 5px rgba(242, 194, 97, 0.75); } }
+.wish.guide-who { box-shadow: var(--shadow), 0 0 0 2px var(--gold); }
+body.guiding #toast { bottom: calc(var(--tool) + 220px); }
 
 /* ---------- 开始画面 ---------- */
 
@@ -918,6 +948,7 @@ body.titled #ui { opacity: 0; visibility: hidden; }
   .wish .wish-text { margin-top: 0; }
   /* 还没满意的居民：平时就写出还缺的第一样，光标移上去再列全。已经满意的收成一行，移上去才展开 */
   .wish .wish-need span:nth-child(n + 2) { display: none; }
+  .wish.full .wish-need span:nth-child(2) { display: block; }
   .wish:hover .wish-need span { display: block; }
   .wish .wish-preview { right: 10px; top: 12px; }
   .wish > .wish-body > :last-child { margin-bottom: 0; }
@@ -1000,6 +1031,8 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   #wishes {
     left: 0; right: 0; top: 52px; width: auto; max-height: none; flex-direction: row; align-items: flex-start; gap: 6px;
     padding: 4px 8px 10px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+    /* 一排头像靠得近，大片的影子会叠成一条灰带，还被外框切出硬边：换成贴身的小影子 */
+    --shadow: 0 2px 5px rgba(90, 60, 40, 0.18); scroll-padding: 0 18px;
   }
   #wishes .wish, #wishes .wish.compact { width: auto; flex-direction: column; align-items: center; gap: 4px; padding: 4px 5px 6px; border-radius: 17px; }
   #wishes .avatar { width: 36px; height: 36px; }
@@ -1049,12 +1082,15 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   #aimbar { width: 100%; max-width: 420px; }
 
   #toast { bottom: 200px; }
-  #tutorial { bottom: 178px; }
+  #tutorial, #guide { bottom: 178px; }
+  body.guiding #toast { bottom: 290px; }
   #fps { left: 8px; right: auto; top: 116px; bottom: auto; }
   #levelup { padding-top: 120px; }
   .lu-card { margin: 0 16px; padding: 12px 22px 14px; }
   .lu-card h2 { font-size: 21px; }
   .bubble { max-width: 190px; font-size: 12px; }
+  /* 岛上正标着谁缺的东西：别人的话先不冒出来；照着拿起模块以后，他自己的也让开 */
+  body.marking .bubble:not(.who), body.armed .bubble { opacity: 0; }
 
   #settings { right: 8px; top: 54px; max-width: calc(100% - 16px); max-height: calc(100% - 62px); overflow-y: auto; overscroll-behavior: contain; }
   .s-row.phone-only { display: flex; }
@@ -1096,17 +1132,26 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
   body.dock #people > .arrival { flex: none; order: 0; align-self: center; padding: 4px 10px; }
   body.dock #people > .arrival span { display: none; }
   body.dock.hand-left #people { flex-direction: row-reverse; }
-  body.dock #wishes { position: static; flex: 1; min-width: 0; width: auto; padding: 3px 0 5px; direction: rtl; }
+  /* 内边距留给影子和金边，负的外边距把它抵掉；滑出去的那一头淡出，不硬切半个头像 */
+  body.dock #wishes {
+    position: static; flex: 1; min-width: 0; width: auto; padding: 5px 5px 8px 14px; margin: -2px -5px -3px -6px; direction: rtl;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 14px); mask-image: linear-gradient(to right, transparent, #000 14px);
+  }
   body.dock #wishes > * { direction: ltr; }
   body.dock #wishes .wish, body.dock #wishes .wish.compact { gap: 3px; padding: 3px 4px 5px; border-radius: 15px; }
   body.dock #wishes .avatar { width: 30px; height: 30px; }
   body.dock #wishes .pips i { width: 5px; height: 5px; }
   /* 点头像弹出的愿望在屏幕上方，等级那一排的下面 */
   body.dock #wish-detail { top: 54px; }
-  body.dock.hand-left #wishes { direction: ltr; }
+  body.dock.hand-left #wishes {
+    direction: ltr; padding: 5px 14px 8px 5px; margin: -2px -6px -3px -5px;
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); mask-image: linear-gradient(to left, transparent, #000 14px);
+  }
   /* 一闪而过的提示浮在头像那一排上面，不挤别的东西；操作说明放在愿望卡片的下面 */
   body.dock #toast { top: auto; bottom: 100%; margin-bottom: 8px; }
   body.dock #tutorial { top: 146px; bottom: auto; }
+  body.dock #guide { top: 54px; bottom: auto; }
+  body.dock.guiding #toast { bottom: 100%; }
   /* 输入框放在上半屏，弹出键盘时不会被挡住 */
   #feedback, #backup { top: 8px; transform: translateX(-50%); animation: none; max-height: calc(100% - 16px); }
   #credits, #faq, #reset-ask { max-height: calc(100% - 16px); }
@@ -1120,18 +1165,33 @@ body.touch #settings .s-check, body.touch #fps { display: none; }
 
 /* 横着拿手机：屏幕矮，头像排进顶上那一排，分页挪到工具栏左边，给中间的小岛腾地方 */
 @media (max-height: 500px) and (min-width: 560px) {
-  /* 右边让出指南针和那排按钮；居民数贴住这一排的右头，头像再多也看得见、点得到 */
-  #wishes { top: 0; left: 172px; right: 252px; padding: 4px 4px 8px; }
-  #wishes .arrival { position: sticky; right: 0; z-index: 1; background: rgb(var(--paper-rgb)); }
+  /* 右边让出指南针和那排按钮。居民数固定在这一排的右头，头像在剩下的地方左右滑，滑出去的那一头淡出 */
+  #ui > .arrival { position: absolute; top: 14px; right: 254px; padding: 4px 10px; }
+  #ui > .arrival span { display: none; }
+  #wishes {
+    top: 0; left: calc(10px + var(--prosper-w, 162px)); right: calc(256px + var(--arrival-w, 96px)); padding: 4px 14px 8px 4px;
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); mask-image: linear-gradient(to left, transparent, #000 14px);
+  }
   #wish-detail { top: 62px; right: auto; width: 320px; }
   #toolbar-wrap { flex-direction: row; justify-content: center; align-items: center; gap: 8px; }
   #tabs { flex: none; flex-direction: column; gap: 5px; }
   #toolbar { width: auto; flex: 0 1 620px; min-width: 0; }
   #aimbar { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 6px; }
-  #toast { bottom: 150px; }
-  #tutorial { top: 62px; bottom: auto; z-index: 2; }
+  #toast { bottom: 160px; } /* 确认条在它下面，别压着 */
+  #tutorial, #guide { top: 62px; bottom: auto; z-index: 2; }
+  body.guiding #toast { bottom: 160px; }
+  /* 横着拿时上下最金贵：引路靠在左上角，右边整块留给小岛，进度的圆点不写 */
+  #guide { left: 10px; transform: none; width: 296px; padding: 7px 8px 8px 14px; gap: 6px; }
+  #guide .dots { display: none; }
   #fps { top: 62px; }
   #levelup { padding-top: 64px; }
+}
+
+/* 用手指点的时候，能点中的范围比看得见的大一圈：按钮照样画得小巧，偏几个像素也算 */
+@media (pointer: coarse) {
+  .icon-btn, .arrival, .seg button { position: relative; }
+  .icon-btn::before, .tab::before, .arrival::before, .seg button::before { content: ""; position: absolute; inset: -7px -3px; }
+  .seg button::before { inset: -5px 0; }
 }
 
 /* 系统里开了"减弱动态效果"：来回晃动、闪烁、滑入的都停掉，只留最终的样子（画面里的在 view.js） */

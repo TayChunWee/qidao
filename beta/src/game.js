@@ -1,7 +1,7 @@
 // 把逻辑、画面、声音和界面接在一起：工具、输入、撤销、存档、居民到来、愿望变化、小岛升级。
 import { FPS_CHOICES } from './perf.js';
 import { World, SOLIDS, SOLO, GROUNDS, START_CENTER } from './world.js';
-import { evaluateAll, seekHousing, eligibleIds, makeBonus, bonusInfo, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
+import { evaluateAll, seekHousing, planFor, dreamFor, eligibleIds, makeBonus, bonusInfo, bonusConflicts, ARCHETYPES, FIRST_RESIDENTS } from './wishes.js';
 import { MODULES, TABS, H, DAY_LENGTH, SEASON_DAYS, SIZE, MAX_LEVEL, PAINTS, VERSION, hash, DIRS } from './config.js';
 import { t, inVoice, nameOf, descOf, getLang, setLang } from './i18n.js';
 import { LEVELS, MAX_LV, prosperityOf, levelFor, stageFor, unlockedAt, unlockLevel, rewardsOf, expandUnlock } from './progression.js';
@@ -13,6 +13,7 @@ import { sendFeedback } from './feedback.js';
 import { encodeSave, decodeSave } from './savecode.js';
 import { Visitors, cleanGuests } from './visitors.js';
 import { TitleShow } from './title.js';
+import { Guide } from './guide.js';
 
 // 测试版用自己的一份存档：里面可能有正式版还不认识的新东西，混着用会把正式版那份弄乱。
 // 第一次打开测试版时，从正式版那份抄一份过来接着玩
@@ -26,6 +27,16 @@ const SAVE_V = 7; // 4：建筑有了墙色和顶色；5：有了小桥、露台
 const TURN = 0.1;
 const TURN_STEPS = 8;
 // 天气：一天分成几段，每段各自决定下不下；四个季节里每段下雨（冬天是下雪）的可能，百分之几
+// 摆了好几样东西、繁荣度一直没动：挑一位最好办的居民开口，头像亮起来（见 nudge）
+const NUDGE_AFTER = 6; // 白摆了几次才提醒（一笔拖着铺算一次，粉刷不算）
+const NUDGE_GAP = 40; // 离上一次繁荣度上涨或上一次提醒，至少隔多少秒
+const WHERE_SECS = 9; // 点开居民以后，地上的标记留几秒
+const SAY_SECS = 5; // 点开居民以后，他那句话说多久
+const ASK_SECS = 20; // 不标地方时，该用的按钮亮几秒：放哪儿要自己想，留得比标记久
+const LEVEL_CARD_SECS = 5.6; // 升级以后过这么久，那块牌子已经收起来了：接下来缺什么，到这时候再说
+// 默认到 3 级为止岛上标出能放的地方（level 从 0 数起）：那时建筑、地面、粉刷三页都见过了。往后只亮该用的模块，放哪儿是谜题，留给玩家
+const MARKS_LV = 2;
+const MARKS_MODES = ['early', 'always', 'never'];
 const WX_SLOTS = 6;
 const WET_CHANCE = [22, 12, 20, 34];
 // 测试地址和本机上多出几样测试用的开关（换季节、换天气）
@@ -134,6 +145,15 @@ function cleanSave(raw) {
   }
   return save;
 }
+// 手机上一格常常只有二三十像素宽，手指点不了那么准
+const SNAP_MARK = 26; // 离标着的格子（该放东西的地方）这么多像素以内，就算点它
+const SNAP_BAD = 16; // 拆除时，离红框的中间这么近就算点它
+const SNAP_LEAN = 125; // 点中的那格也放得下时，标着的那格要近到什么程度才算它：距离的平方最多大这么多
+const SNAP_NEAR = 14; // 点在放不了的地方，这么近就有放得下的格子，算点歪了
+const LEAN_CELL = 50; // 手机上点居民时，镜头推近到一格有这么多像素宽
+const GUIDE_CELL = 72; // 新手引路时再近些：只盖中间那几格，竖屏正好装下五格见方
+const HOLD_MS = 240; // 触屏上拿着路、花园、刷子，按住这么久不动，再拖就是连着铺，不是移动画面
+const SWEEP_STEP = 6; // 手指划得快时，两次事件之间每隔这么多像素补看一格，免得跳过去
 const TAP_SLOP = 10; // 触屏上手指挪动不超过这么多像素，还算"点了一下"
 const SETTINGS_KEY = 'qidao-settings-v1';
 // 备份提醒：到第几级开始提醒（从 0 数，3 就是 4 级），之后每隔几级再提醒
@@ -225,7 +245,7 @@ export class Game {
     this.done = false;
 
     // track：背景音乐的放法（'shuffle' 随机轮播、某一首的 id、'synth' 合成音乐）；lang：没选过语言时是 null，跟着浏览器走
-    this.settings = { music: 0.7, ambient: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1, tapHints: 0 };
+    this.settings = { music: 0.7, ambient: 0.7, sfx: 0.8, track: 'shuffle', lang: null, fps: 144, showFps: false, theme: 'auto', hand: 'right', marks: 'early', marksTipDone: false, marksSeen: false, quality: 'auto', tags: false, tutorialDone: false, growthTipDone: false, bkLevel: -1, bkAsk: -1, tapHints: 0 };
     try {
       // 只收认识的项，而且种类要对得上（lang 没选过时是 null）：坏了一项不连累别的
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
@@ -246,11 +266,12 @@ export class Game {
     audio.trackMode = this.settings.track;
     audio.music.onChange = (track) => this.ui.setNowPlaying(track, !track && this.audio.trackMode !== 'synth' && !this.audio.synthOn);
     if (!FPS_CHOICES.includes(this.settings.fps)) this.settings.fps = 144;
+    if (!MARKS_MODES.includes(this.settings.marks)) this.settings.marks = 'early';
 
     this.ui = new UI({
       start: () => this.start(),
       selectTool: (id) => this.selectTool(id, true),
-      setTab: (id) => this.setTab(id, true),
+      setTab: (id, quiet) => this.setTab(id, true, quiet),
       undo: () => this.undo(),
       redo: () => this.redo(),
       rotateCam: (d) => {
@@ -298,6 +319,7 @@ export class Game {
         this.ui.setHand(hand);
         this.saveSettings();
       },
+      setMarks: (mode) => this.setMarksMode(mode),
       setTheme: (mode) => {
         this.settings.theme = mode;
         this.ui.setThemeMode(mode, true);
@@ -350,6 +372,7 @@ export class Game {
     this.ui.setFpsChoice(this.settings.fps, this.settings.showFps);
     this.ui.setThemeMode(this.settings.theme);
     this.ui.setHand(this.settings.hand);
+    this.ui.setMarksMode(this.settings.marks);
     this.ui.setTagsOn(this.settings.tags);
     pacer.onStats = (s) => this.ui.setPerf(s);
     pacer.setCap(this.settings.fps);
@@ -384,6 +407,10 @@ export class Game {
     this.view.setWorld(this.world);
     const ctx = this.ctx();
     this.yardsSeen = new Set(ctx.yards); // 已经说过的院子，存档里就有的不再说
+    this.idle = { tries: 0, secs: 0 }; // 白摆了几次、过了多久（见 tickIdle）
+    this.calmLv = -1; // 哪一级说过“都满意了，还能做什么”
+    this.ask = null; // 不标地方时，正照着谁的话在补哪一样（见 reask）
+    this.lvCard = 0; // 升级的牌子还要盖几秒
     this.view.sync(this.world, ctx, 'init');
     this.ui.setThumbs(this.view.makeThumbs(Object.fromEntries(MODULES.map((m) => [m.id, thumbParts(m.id)]))));
     this.ui.setUnlocked(this.unlocked);
@@ -523,7 +550,7 @@ export class Game {
     this.ui.hideStart();
     // 手机上居民的愿望收在头像里：开局先替玩家点开一位还没安顿好的
     const needy = this.results.find((r) => r.tier < 2);
-    if (needy) this.ui.openWish(needy.id);
+    if (needy && this.settings.tutorialDone) this.ui.openWish(needy.id);
     this.refreshAim();
     // 老存档已经玩到后面、从没备份过的：开始一小会儿以后提醒一次
     this.nudgeBackup(25000);
@@ -531,18 +558,18 @@ export class Game {
       const go = { 'save.stuck': ['toast.backup.go', 'out'], 'save.broken': ['bk.oldGo', 'old'] }[this.saveTrouble];
       this.ui.notice(t(this.saveTrouble), go ? { label: t(go[0]), run: () => this.ui.openBackup(go[1]) } : null);
     }
-    // 第一次玩看完整的说明；玩过旧版本的只补看"让小岛长大"那一步
+    // 第一次玩：一步步带着做（guide.js），整套说明收在“?”里；玩过旧版本的只补看"让小岛长大"那一步
     if (!this.settings.tutorialDone || !this.settings.growthTipDone) {
-      const from = this.settings.tutorialDone ? -1 : 0;
-      setTimeout(
-        () =>
-          this.ui.showTutorial(() => {
-            this.settings.tutorialDone = true;
-            this.settings.growthTipDone = true;
-            this.saveSettings();
-          }, from),
-        900,
-      );
+      const learnt = () => {
+        this.guide = null;
+        this.settings.tutorialDone = true;
+        this.settings.growthTipDone = true;
+        this.saveSettings();
+      };
+      setTimeout(() => {
+        if (this.settings.tutorialDone) this.ui.showTutorial(learnt, -1);
+        else this.guide = new Guide(this, learnt);
+      }, 900);
     }
   }
 
@@ -647,7 +674,7 @@ export class Game {
         this.season = s;
         this.ui.setSeason(s);
         this.ui.setTest(s, this.wx);
-        if (!first && this.started) this.ui.toast(t('season.now', s), 3.2);
+        if (!first && this.started) this.ui.toast(t('season.now', s), 3.2, { wait: true });
       }
     }
     const slot = Math.floor(this.t * WX_SLOTS);
@@ -764,7 +791,7 @@ export class Game {
       if (!this.started) return;
       this.settings.bkAsk = this.level;
       this.saveSettings();
-      this.ui.toast(t('toast.backup'), 14, { label: t('toast.backup.go'), run: () => this.ui.openBackup() });
+      this.ui.toast(t('toast.backup'), 14, { label: t('toast.backup.go'), run: () => this.ui.openBackup(), wait: true });
     }, delay);
   }
 
@@ -810,6 +837,12 @@ export class Game {
     this.leads = {}; // 岛上有没有他能考虑的空房子了
     this.bonusDone = {};
     this.yardsSeen.clear();
+    this.showWhere('');
+    this.ask = null;
+    this.lvCard = 0;
+    this.idle = { tries: 0, secs: 0 };
+    this.calmLv = -1;
+    this.nudge = null;
     this.level = 0;
     this.done = false;
     this.t = START_T;
@@ -839,8 +872,8 @@ export class Game {
 
   // ---------- 居民 ----------
 
-  evaluate(world = this.world) {
-    return evaluateAll(world, this.roster);
+  evaluate(world = this.world, hold = false) {
+    return evaluateAll(world, this.roster, hold);
   }
 
   // 图鉴：每个人现在是什么状态。res 住在岛上、vis 来做过客并且玩得尽兴、now 正在做客还没尽兴、off 还没见过。
@@ -891,7 +924,7 @@ export class Game {
   // 图鉴里刚点亮了一个人（新居民住下，或旅客头一回玩得尽兴）：提醒一下；集齐了说一声
   albumAdded(id) {
     this.ui.flagAlbum(id);
-    if (this.albumData().every((p) => p.state === 'res' || p.state === 'vis')) this.ui.toast(t('toast.albumFull'), 7);
+    if (this.albumData().every((p) => p.state === 'res' || p.state === 'vis')) this.ui.toast(t('toast.albumFull'), 7, { wait: true });
   }
 
   // 界面上要出卡片的所有人：居民，加上正在岛上做客的旅客
@@ -1031,7 +1064,7 @@ export class Game {
     const i = this.roster.length - 1;
     const res = this.residents[i];
     this.audio.arrive();
-    this.ui.toast(t('toast.arrive', res.def.name), 2.4);
+    this.ui.toast(t('toast.arrive', res.def.name), 2.4, { wait: true });
     if (!this.visitors.visited.has(id)) this.albumAdded(id);
     // 刚上岛先说自己想要什么；如果正好有现成的地方能住，就说住进去的感受
     res.say(this.results[i].tier >= 1 ? this.results[i].text : res.def.ask, 8);
@@ -1063,7 +1096,7 @@ export class Game {
     this.residents[pick].say(this.results[pick].bonus.say, 7);
     this.audio.idea();
     this.ui.celebrate(r.spec.id);
-    this.ui.toast(t('toast.idea', r.spec.name), 2.6);
+    this.ui.toast(t('toast.idea', r.spec.name), 2.6, { wait: true });
   }
 
   // 给第 i 位居民一个新想法，想出来了返回 true。分房会替有想法的人挑合心意的空房，偶尔人一挪过去，
@@ -1130,6 +1163,7 @@ export class Game {
         risen = Math.max(risen, this.view.raiseZone(this.world, zone, 1.3 + (zone - old - 1) * 0.9));
       }
       // 撤销记录里没有新陆地上的树，升级后从头记
+      this.ui.dropUndoToast();
       this.undoStack.length = 0;
       this.redoStack.length = 0;
       this.view.frameStage(stage);
@@ -1142,6 +1176,7 @@ export class Game {
 
     const final = !!LEVELS[target].final;
     if (final) this.done = true;
+    this.lvCard = LEVEL_CARD_SECS + (final ? 2.4 : 0);
     // 等升级的那块牌子收起来再说
     this.nudgeBackup(final ? 9500 : 7000);
     setTimeout(() => {
@@ -1163,11 +1198,12 @@ export class Game {
 
   // ---------- 工具 ----------
 
-  setTab(id, fromUi = false) {
+  // quiet：不出声（点居民时顺带翻的页，点居民自己已经响过一声）
+  setTab(id, fromUi = false, quiet = false) {
     if (this.tab === id) return;
     this.tab = id;
     this.ui.setTab(id);
-    if (fromUi || this.started) this.audio.click();
+    if (!quiet && (fromUi || this.started)) this.audio.click();
   }
 
   selectTool(id, fromUi = false) {
@@ -1186,17 +1222,28 @@ export class Game {
       this.ui.setTab(m.tab);
     }
     this.ui.setTool(this.tool);
+    if (this.ask && this.tool && !this.usesAsk()) this.dropAsk(); // 拿了别的：在忙别的事了，放下以后不再接着问
+    this.visitors.picked(this.tool);
     if (fromUi || this.started) this.audio.click();
     this.aim = null;
     this.pickKey = '';
     this.ui.setAim(null);
     // 触屏上没有"鼠标移上去看说明"：选中的时候在按钮上方弹出说明和用法，几秒后自己淡出
     if (this.touch && this.started) {
-      if (!this.tool) this.ui.hideTip();
+      const marked = this.usesMarks();
+      if (this.where) this.ui.setMarking(this.where.id, marked);
+      const toMark = marked && id === 'move' && this.where.tool === 'move'; // 照提示搬家
+      if (!this.tool || this.guide || (toMark && this.ui.sideways)) this.ui.hideTip(); // 横着拿时用法写在确认条里，再弹说明会压住“取消”
+      else if (marked) this.ui.showTip(id, '', t(toMark ? 'aim.moveTo' : id === 'move' ? 'aim.box' : id === 'remove' ? 'aim.remove' : m.brush ? 'aim.brush' : m.paint ? 'aim.paint' : 'aim.tap')); // 正照着标记做：说明只留一行，别盖住标记
       else if (m) this.ui.showTip(id, descOf(id, true), t(m.brush ? 'aim.brush' : m.paint ? 'aim.paint' : 'aim.tap'));
       else this.ui.showTip(id, '', t(id === 'move' ? 'aim.box' : 'aim.remove'));
     }
     this.refreshHover();
+    // 照着提示来搬家的：替玩家先圈中那栋房子，再点一下亮着的格子就能看搬过去的样子
+    const w = this.where;
+    if (this.tool === 'move' && w && w.tool === 'move' && w.home && this.world.cell(w.home.x, w.home.z).s.length) {
+      this.startPend({ x0: w.home.x, z0: w.home.z, x1: w.home.x, z1: w.home.z }, true);
+    }
   }
 
   rotate() {
@@ -1215,6 +1262,8 @@ export class Game {
   endStroke() {
     this.painting = false;
     this.strokePushed = false;
+    this.sweep = null;
+    clearTimeout(this.holdTimer);
   }
 
   // 手机上点了一下、还没确认的位置作废：撤销以后，原来瞄着的东西可能已经不是那一样了
@@ -1224,7 +1273,25 @@ export class Game {
     this.ui.setAim(null);
   }
 
-  pushUndo(snap = this.world.serialize()) {
+  // 一步撤销，除了岛的样子还要记：谁住哪（不然有人会留在后来挪去的那间，一样满意就不搬），
+  // 新想法成了没有（不然放一下再撤销，东西没了，想法还算实现，白得一分）。旅客也一样
+  moment() {
+    const people = new Map(this.roster.map(({ spec, homeKey, bonus, done }) => [spec.id, { homeKey, bonus, done }]));
+    return { world: this.world.serialize(), people, guests: this.visitors.moment() };
+  }
+
+  backTo({ world, people, guests }) {
+    this.world.load(world);
+    this.visitors.backTo(guests);
+    for (const r of this.roster) {
+      const was = people.get(r.spec.id);
+      if (!was) continue; // 那时还没上岛
+      r.homeKey = was.homeKey;
+      if (r.bonus === was.bonus) r.done = was.done;
+    }
+  }
+
+  pushUndo(snap = this.moment()) {
     this.ui.dropUndoToast();
     this.undoStack.push(snap);
     if (this.undoStack.length > 120) this.undoStack.shift();
@@ -1237,10 +1304,10 @@ export class Game {
     this.endStroke();
     this.clearSelection();
     this.dropAim();
-    this.redoStack.push(this.world.serialize());
-    this.world.load(this.undoStack.pop());
+    this.redoStack.push(this.moment());
+    this.backTo(this.undoStack.pop());
     this.audio.undo();
-    this.commit('bulk');
+    this.commit('bulk', true);
   }
 
   redo() {
@@ -1248,10 +1315,10 @@ export class Game {
     this.endStroke();
     this.clearSelection();
     this.dropAim();
-    this.undoStack.push(this.world.serialize());
-    this.world.load(this.redoStack.pop());
+    this.undoStack.push(this.moment());
+    this.backTo(this.redoStack.pop());
     this.audio.redo();
-    this.commit('bulk');
+    this.commit('bulk', true);
   }
 
   // ---------- 悬停与摆放 ----------
@@ -1324,7 +1391,7 @@ export class Game {
       this.moveHint();
       return;
     }
-    const pick = this.view.pick(this.mouse.x, this.mouse.y);
+    const pick = this.pickMouse(this.mouse.x, this.mouse.y);
     this.peek = pick; // 鼠标指着哪一格：那一格里住的人会亮出标签（没选工具时也一样）
     const pk = pick ? `${pick.x},${pick.z},${pick.level},${pick.face}` : '';
     if (pk !== this.pickKey) {
@@ -1413,7 +1480,9 @@ export class Game {
     if (!this.strokePushed) {
       this.pushUndo();
       this.strokePushed = true;
+      if (h.kind === 'place') this.idle.tries++;
     }
+    const was = { p: this.prosperity, tiers: { ...this.tiers } };
     this.applyTo(this.world, h);
     if (h.kind === 'place') this.audio.place(h.level, !SOLIDS.includes(h.type), h.type === 'balcony' || this.view.calm ? 0 : 0.11);
     else if (h.kind === 'paint') this.audio.place(h.level, true);
@@ -1423,10 +1492,20 @@ export class Game {
       this.quietPick = this.pickKey;
       this.refreshHover();
     }
-    if (h.kind === 'place') this.visitors.onBuilt(h.type);
-    // 手机上没有撤销键（给画面腾地方），竖着横着都一样：拆错了就在提示里反悔
-    else if (h.kind !== 'paint' && this.touch && this.ui.phone.matches) this.ui.toast(t('toast.removed'), 4, { label: t('act.undo'), run: () => this.undo(), once: true, undo: true });
+    if (h.kind === 'place') {
+      this.visitors.onBuilt(h.type);
+      if (!this.sweep) this.offerBack(was); // 能拖着铺的路、花园这些不会碍着谁
+    } else if (h.kind !== 'paint') this.offerBack(was, t('toast.removed'));
     return true;
+  }
+
+  // 手机上没有撤销键（给画面腾地方），竖着横着都一样：放下、搬完、拆掉以后繁荣度反而往下掉了，就在提示里说清是谁变差了，给一次反悔。
+  // was：动手前的繁荣度和各人的满意程度。plain：没人变差也要给反悔时说的话（拆掉了）
+  offerBack(was, plain = '') {
+    if (!this.touch || !this.ui.phone.matches || !this.undoStack.length) return; // 正好升级、岛长大了的，撤销记录已经清空
+    const [worst] = this.prosperity < was.p ? this.results.filter((r) => r.tier < (was.tiers[r.id] || 0)).sort((a, b) => a.tier - b.tier) : [];
+    const text = worst ? t(worst.tier ? 'toast.worse' : 'toast.homeless', this.residents.find((r) => r.def.id === worst.id).def.name) : plain;
+    if (text) this.ui.toast(text, worst ? 6 : 4, { label: t('act.undo'), run: () => this.undo(), once: true, undo: true });
   }
 
   // ---------- 圈选与整块移动 ----------
@@ -1459,13 +1538,14 @@ export class Game {
 
   // 真正把一批格子搬到新位置（turns：顺时针转几个 90°），圈选框跟到 rect
   applyRelocation(pairs, turns, rect) {
-    const before = this.world.serialize();
+    const before = this.moment();
     this.world.relocate(pairs, turns);
-    if (this.world.serialize() !== before) this.pushUndo(before); // 原地转一圈、什么都没变的，不占一步撤销
+    if (this.world.serialize() !== before.world) this.pushUndo(before); // 原地转一圈、什么都没变的，不占一步撤销
     // 住在里面、站在上面的居民跟着一起走
     const to = new Map(pairs.map((p) => [`${p.from.x},${p.from.z}`, p.to]));
     this.roster = this.rosterMoved(pairs);
-    for (const res of this.residents) {
+    this.visitors.moved(to);
+    for (const res of [...this.residents, ...this.visitors.guests.map((v) => v.fig)]) {
       const indoors = res.state === 'inside' || res.state === 'perch';
       const at = indoors && res.homeKey ? res.homeKey.split(',').slice(0, 2).join(',') : `${res.x},${res.z}`;
       const dst = to.get(at);
@@ -1480,18 +1560,21 @@ export class Game {
     this.sel = rect;
     this.view.setSelection(rect, 'idle');
     this.audio.place(0, false);
+    const was = { p: this.prosperity, tiers: { ...this.tiers } };
     this.commit('move');
+    this.offerBack(was);
     this.view.settle(pairs.map((p) => p.to));
   }
 
   // ---- 搬动（触屏和电脑一样）：圈好以后，拖动和转向都只改一份"打算"，画面上能看到搬过去的样子，
   // 世界本身不动；按"确定"才真的搬，按取消就当没动过 ----
 
-  startPend(rect) {
+  // forHim：照着提示替玩家先圈中的，不弹那条用法说明
+  startPend(rect, forHim = false) {
     const cells = this.world.occupied(rect.x0, rect.z0, rect.x1, rect.z1);
-    this.pend = { cells, cur: cells.map((p) => ({ x: p.x, z: p.z })), rect: { ...rect }, turns: 0, flip: false, valid: true, reason: '', changed: false };
+    this.pend = { cells, cur: cells.map((p) => ({ x: p.x, z: p.z })), rect: { ...rect }, turns: 0, flip: false, valid: true, reason: '', changed: false, forHim };
     this.showPend();
-    if (!this.selTipShown) {
+    if (!this.selTipShown && !forHim) {
       this.selTipShown = true;
       this.ui.toast(t(this.touch ? 'toast.pend' : 'toast.selected'), 4.5);
     }
@@ -1517,6 +1600,34 @@ export class Game {
     this.sel = p.rect;
     this.view.setCarry(p.rect, !p.valid ? 'bad' : p.changed ? 'ok' : 'idle', pairs, p.turns);
     this.moveHint();
+  }
+
+  // 正抬着提示里说的那栋房子时，(x, y) 点的是哪块标着的空地。没点中就是 null
+  moveMark(x, y) {
+    const p = this.pend;
+    const w = this.where;
+    if (!p || !w || w.tool !== 'move' || !w.home) return null;
+    if (p.rect.x0 !== p.rect.x1 || p.rect.z0 !== p.rect.z1 || p.cells[0].x !== w.home.x || p.cells[0].z !== w.home.z) return null; // 玩家自己另圈了一块
+    let best = null;
+    let least = SNAP_MARK;
+    for (const m of w.put) {
+      const q = this.view.project(this.view.cellCenter(m.x, m.z));
+      const d = Math.hypot(q.x - x, q.y - y);
+      if (d < least) [best, least] = [m, d];
+    }
+    return best;
+  }
+
+  // 点了标着的空地，就先摆到那儿看看。没点中返回 false
+  sendTo(x, y) {
+    const best = this.moveMark(x, y);
+    if (!best) return false;
+    const p = this.pend;
+    p.cur = [{ x: best.x, z: best.z }];
+    p.rect = { x0: best.x, z0: best.z, x1: best.x, z1: best.z };
+    this.showPend();
+    this.audio.snap();
+    return true;
   }
 
   // 按"确定"（电脑上按 Enter 也行）：真的搬过去，然后退出搬动。框是红的（放不下）就只弹一句原因，留在原地让玩家接着挪
@@ -1559,20 +1670,31 @@ export class Game {
   moveDown(e) {
     const p = this.view.pickGround(e.clientX, e.clientY);
     if (this.pend) {
-      // 按在框里（电脑上按在抬着的东西身上也算）是拖着它走
-      if (p && (this.inSel(p) || (!this.touch && this.view.hitsLifted(e.clientX, e.clientY)))) {
-        this.selDrag = { mode: 'pend', ax: p.x, az: p.z, dx: 0, dz: 0 };
+      // 按在框里、按在抬着的东西身上，都是拖着它走
+      if (p && (this.inSel(p) || this.view.hitsLifted(e.clientX, e.clientY))) {
+        this.selDrag = { mode: 'pend', ax: p.x, az: p.z, dx: 0, dz: 0, sx: e.clientX, sy: e.clientY };
         this.audio.snap();
         this.moveHint();
         return;
       }
       // 按在框外：触屏上不算数（单指照常移动画面，找地方放）；电脑上是不搬了，东西回原处，重新圈
-      if (this.touch) return;
+      if (this.touch) {
+        // 替玩家圈中的那栋还没动过，手指却按在别的东西上：想搬的是那一样，改圈它
+        const other = this.pend.forHim && !this.pend.changed && !this.moveMark(e.clientX, e.clientY) && this.view.pick(e.clientX, e.clientY, true);
+        if (!other || !(other.thing || this.world.cell(other.x, other.z).s.length)) return;
+      } else if (this.sendTo(e.clientX, e.clientY)) {
+        return;
+      }
       this.clearSelection();
     }
     if (!p) return;
-    this.selDrag = { mode: 'box', ax: p.x, az: p.z };
-    this.sel = { x0: p.x, z0: p.z, x1: p.x, z1: p.z };
+    // 按在房子（或者树、水井）身上，圈的就是它：高处的墙和屋顶，画面上是叠在后面几格的地面前头的，不能照地面算
+    const hit = this.view.pick(e.clientX, e.clientY, true);
+    const on = hit && (hit.thing || this.world.cell(hit.x, hit.z).s.length) ? hit : null;
+    const a = on || p;
+    // from：从它们身上拖起的，按拖了多远来数格子，屋顶拖到屋顶也对得上
+    this.selDrag = { mode: 'box', ax: a.x, az: a.z, from: on && p, sx: e.clientX, sy: e.clientY };
+    this.sel = { x0: a.x, z0: a.z, x1: a.x, z1: a.z };
     this.view.setSelection(this.sel, 'box');
     this.moveHint();
   }
@@ -1599,7 +1721,14 @@ export class Game {
       if (q.valid) this.audio.snap();
       return;
     }
-    if (p && d.mode === 'box') {
+    // 手指难免抖一下，挪出一小段才算在拖
+    if (d && d.mode === 'box' && !d.moved) d.moved = Math.hypot(e.clientX - d.sx, e.clientY - d.sy) >= TAP_SLOP;
+    if (p && d.mode === 'box' && d.moved) {
+      if (d.from) {
+        const to = (at, by) => Math.min(SIZE - 1, Math.max(0, at + Math.round(by)));
+        p.x = to(d.ax, p.fx - d.from.fx);
+        p.z = to(d.az, p.fz - d.from.fz);
+      }
       const s = { x0: Math.min(d.ax, p.x), z0: Math.min(d.az, p.z), x1: Math.max(d.ax, p.x), z1: Math.max(d.az, p.z) };
       const o = this.sel;
       if (s.x0 !== o.x0 || s.z0 !== o.z0 || s.x1 !== o.x1 || s.z1 !== o.z1) {
@@ -1611,11 +1740,13 @@ export class Game {
     this.moveHint();
   }
 
-  moveUp() {
+  moveUp(cancelled = false) {
     const d = this.selDrag;
     this.selDrag = null;
     if (!d) return;
     if (d.mode === 'pend') {
+      // 没拖，只是点了一下：点的是标着的格子（被抬着的房子挡住了一半也算），就摆过去看看
+      if (!d.dx && !d.dz && !cancelled) this.sendTo(d.sx, d.sy);
       this.moveHint(); // 预览着的拖动：松手不算放下，等按"确定"
       return;
     }
@@ -1662,10 +1793,11 @@ export class Game {
 
   // 世界或居民名单发生变化之后统一走这里
   // mode：'place' 玩家摆放或拆除；'move' 整块搬动；'arrive' 来了新居民；'idea' 有人冒出新想法；'bulk' 撤销、重做、重置
-  commit(mode) {
+  // hold：撤销、重做，各人照当时记着的住处住回去（见 evaluateAll）
+  commit(mode, hold = false) {
     const was = this.prosperity;
     if (mode === 'place' || mode === 'move' || mode === 'bulk') this.worldVer++;
-    this.results = this.evaluate();
+    this.results = this.evaluate(this.world, hold);
     this.visitors.evaluate(mode);
     const ctx = this.ctx();
     const info = this.view.sync(this.world, ctx, mode === 'bulk' ? 'bulk' : mode === 'move' ? 'instant' : 'place');
@@ -1676,9 +1808,13 @@ export class Game {
     this.adoptResults();
     this.checkLevel();
     this.ui.setWishes(this.cards());
+    // 放下一样以后，剩下的地方要重新标（不标地方的，重新问他还缺什么）：留到下一帧（tickWhere），放下去的这一帧少算一点
+    if (this.where) this.where.stale = true;
+    if (this.ask) this.ask.stale = true;
     this.refreshProsperity();
     // 玩家亲手摆放、拆除、搬动让繁荣度变了：在数字旁边弹一下"+1"（一次满足好几个愿望就是 +2、+3）
     if ((mode === 'place' || mode === 'move') && this.prosperity !== was) this.ui.popProsper(this.prosperity - was);
+    if (this.prosperity > was) this.idle = { tries: 0, secs: 0 };
     this.ui.setUndoState(this.undoStack.length > 0, this.redoStack.length > 0);
     this.audio.setIntensity(this.world.count());
     this.hoverKey = null; // 不等于任何落点（包括"没有落点"）：下面这一步一定会把预览重算或收起
@@ -1746,7 +1882,7 @@ export class Game {
         this.ui.toast(t('toast.bonusDone', res.def.name));
       } else if (!r.tier && !before && r.lead && !this.leads[r.id] && asks++ < 2) {
         // 刚盖出一处他能考虑的房子，只是还差点什么：让他说出来，不然新手盖完第一间房什么反应都没有
-        res.say(r.text, 6.5);
+        res.say(this.ownLine(i), 6.5);
         this.ui.celebrate(r.id);
       }
     });
@@ -1782,14 +1918,23 @@ export class Game {
   focusResident(id) {
     const i = this.roster.findIndex((r) => r.spec.id === id);
     if (i < 0) {
+      // 刚才问的是居民：给他标的地方、亮着的模块先收起来，不然和旅客说的对不上
+      this.showWhere('');
+      this.dropAsk();
       this.visitors.focus(id);
       return;
     }
+    this.visitors.asked = '';
     const res = this.residents[i];
     const r = this.results[i];
     this.audio.click();
+    this.ui.beckon(''); // 已经看到他了，头像不用再亮着
+    if (this.guide && this.guide.now === 'done') this.guide.end(); // 引路最后一句就是请玩家点头像：点了就算看完
     // 住得满意、但还有没实现的新想法时，说新想法
     const thinking = r.tier >= 2 && r.bonus && !r.bonus.done;
+    const plan = this.spotsFor(i);
+    const room = this.marksOn ? null : plan.room; // 不标地方时，他说的“那边有间空房”
+    let pair = null; // 想法里说到的两家
     if (r.home) {
       const p = this.view.cellCenter(r.home.x, r.home.z);
       // 这个想法和另一位有关：两家一起闪，镜头停在中间，一眼看得出该怎么挪
@@ -1797,13 +1942,412 @@ export class Game {
       if (mate) {
         p.lerp(this.view.cellCenter(mate.home.x, mate.home.z), 0.5);
         this.view.ping(mate.home, 1);
+        pair = [r.home, mate.home];
       }
       this.view.focusOn(p.x, p.z);
       this.view.ping(r.home);
+    } else if (r.eye) {
+      // 还没住下，但有一间看中的：让玩家看那间。他说的是另一间空房，就看他说的那间
+      const at = plan.room || r.eye;
+      const p = this.view.cellCenter(at.x, at.z);
+      this.view.focusOn(p.x, p.z);
+      if (!room) this.view.ping(at);
     } else {
       this.view.focusOn(res.pos.x, res.pos.z);
     }
-    res.say(thinking ? r.bonus.say : r.text, 5);
+    this.pointFor(i, plan);
+    this.showWhere(id, plan);
+    if (this.where) this.where.frame = 'now';
+    // 没有标记的想法，全靠看清是哪两家：有一家在画面外（玩家放大了，或者被界面挡着）就退远一点，两家都露出来
+    else if (pair && !pair.every((h) => this.inView([h]))) this.leanTo(pair, 0);
+    if (room) this.view.ping(room, 1, SAY_SECS); // 一直闪到他说完，不然不知道说的是哪间
+    this.tellWant(i, plan);
+    const tool = this.pointOf(i, plan);
+    this.ask = tool && !this.marksOn ? { id, tool, room, frame: !!room, tell: plan.tell, tier: r.tier } : null;
+    this.tellMarksOff(id, plan);
+  }
+
+  // 第 i 位缺的东西该拿哪样模块（还没解锁就是 ''）。补什么都没用，是地方不对或者有东西碍着他：指搬动
+  pointOf(i, plan) {
+    const r = this.results[i];
+    const point = plan.tool || (r.tier < 2 && (r.home || r.eye) ? 'move' : '');
+    return point === 'move' || this.unlocked.has(point) ? point : '';
+  }
+
+  pointFor(i, plan) {
+    this.ui.pointTool(this.pointOf(i, plan), !!this.tool, this.marksOn ? WHERE_SECS : ASK_SECS); // 标着地方的，和标记一起收
+  }
+
+  // 他说有间空房还空着：镜头把他家和那间都框进来。等到下一帧才做，那时卡片已经打开，知道哪一块没给盖住
+  frameRoom() {
+    const { id, room } = this.ask;
+    this.ask.frame = false;
+    const { home } = this.results.find((r) => r.id === id) || {};
+    const cells = [home, room].filter(Boolean);
+    const cell = this.touch && this.ui.phone.matches ? LEAN_CELL : 0;
+    const area = this.ui.openArea(true);
+    if (cell || !cells.every((c) => this.inView([c], area))) this.leanTo(cells, cell, area);
+    if (!this.inView([room], area)) this.leanTo([room], cell, area); // 两家离得太远，一屏装不下：只管那间
+  }
+
+  // 第 i 位说出他缺什么，说的要和亮着的按钮是同一件事。手机上屏幕小，气泡会压住刚圈出来的地方（或者他说的那间空房）：
+  // 这时这句话写进上面的卡片，岛上不冒气泡
+  tellWant(i, plan) {
+    const r = this.results[i];
+    const how = this.where ? plan.say : plan.tell;
+    let line = how || r.text;
+    if (r.tier >= 2 && r.bonus && !r.bonus.done) {
+      line = r.bonus.say;
+      // 附近怎么放都不成、得换个地方住的：只说想法，和亮着的“搬动”对不上
+      if (plan.tool === 'move') line += (getLang() === 'en' ? ' ' : '') + how;
+    }
+    const card = (!!this.where || (!this.marksOn && !!plan.room)) && this.ui.phone.matches;
+    this.ui.setQuote(r.id, card ? line : '');
+    this.residents[i].say(line, card ? 0 : SAY_SECS);
+  }
+
+  // 放下（拆掉）了一样：标记照现在的样子重新标。他满意了就收起来；接下来要换别的模块的，按钮和话也跟着换，
+  // 不然手里还拿着花园、地上亮的却是该放灯柱的地方，玩家会照着放成花园
+  remark() {
+    const { id, tool, tier, late } = this.where;
+    const i = this.roster.findIndex((r) => r.spec.id === id);
+    const r = this.results[i];
+    if (!r || (tier < 2 && r.tier >= 2)) {
+      this.showWhere('');
+      this.ui.pointTool('');
+      return;
+    }
+    // 放下这一样，小岛正好升过了标地方的那几级（多半是他刚住下，还缺别的）：标记到此为止，换成不标地方的办法接着问。
+    // 不然标记和按钮一起没了，像是坏了
+    if (!this.marksOn) {
+      this.showWhere('');
+      this.ask = { id, tool, room: null, frame: false, tell: '', tier, stale: true };
+      return;
+    }
+    const plan = this.spotsFor(i);
+    this.showWhere(id, plan);
+    if (!this.where || (this.where.tool === tool && !late)) return;
+    this.pointFor(i, plan);
+    if (this.lvCard > 0) {
+      this.where.late = true; // 升级的牌子正盖着：岛上先标好，话和卡片等它收起来再给他看
+      return;
+    }
+    if (this.ui.phone.matches) this.ui.openWish(id); // 拿起模块时收起的卡片，换了一件事要再给他看
+    this.tellWant(i, plan);
+  }
+
+  // 不标地方时（4 级以后默认这样）也接着问：放好一样，他还差别的，就亮下一样、换一句话；满意了、想法实现了就收起来。
+  // 要补的还是那一样就不出声，免得每放一次都念叨。搬动例外：挪开了树，可能还有口井碍着
+  reask() {
+    const { ask } = this;
+    ask.stale = false;
+    const i = this.roster.findIndex((r) => r.spec.id === ask.id);
+    const r = this.results[i];
+    const plan = r && !(ask.tier < 2 && r.tier >= 2) ? this.spotsFor(i) : null;
+    const tool = plan ? this.pointOf(i, plan) : '';
+    if (!tool) {
+      this.dropAsk();
+      return;
+    }
+    this.tellMarksOff(ask.id, plan); // 刚从标着地方的那几级升上来的，到这儿才头一次不标
+    if (tool === ask.tool && (tool !== 'move' || plan.tell === ask.tell)) return;
+    // 刚满意了一截，他自己正说着话：不抢着说，只换亮着的按钮。刚住下的除外：那时他说的是头一样缺的，不一定是亮着的这样
+    const hush = r.tier > ask.tier && (r.tier >= 2 || (plan.tell || r.text) === r.text);
+    Object.assign(ask, { tool, room: plan.room, frame: !!plan.room, tell: plan.tell, tier: r.tier });
+    this.pointFor(i, plan);
+    if (hush) this.ui.setQuote(ask.id, ''); // 卡片上别还写着上一步的话
+    if (this.ui.phone.matches) this.ui.openWish(ask.id); // 拿起模块时收起的卡片，换了一件事要再给他看
+    if (hush) return;
+    if (plan.room) this.view.ping(plan.room, 1, SAY_SECS);
+    this.tellWant(i, plan);
+  }
+
+  // 不用再接着问了：按钮上的光收掉，为了看清那间空房推近过的，镜头退回去
+  dropAsk() {
+    this.ask = null;
+    this.ui.pointTool('');
+    this.leanBack();
+  }
+
+  // 手里拿的是不是他要的那一样。要挪东西的，拿拆除也算
+  usesAsk() {
+    const { tool, ask } = this;
+    return tool === ask.tool || (ask.tool === 'move' && tool === 'remove') || (ask.tool === 'paint' && !!MOD[tool] && !!MOD[tool].brush);
+  }
+
+  // 点居民时岛上标不标地方：early 只在前几级标，always 一直标，never 不标
+  get marksOn() {
+    const { marks } = this.settings;
+    return marks === 'always' || (marks === 'early' && this.level <= MARKS_LV);
+  }
+
+  setMarksMode(mode) {
+    this.settings.marks = mode;
+    this.settings.marksTipDone = true; // 自己选过了，不用再提
+    this.ui.setMarksMode(mode);
+    if (!this.marksOn) this.showWhere('');
+    this.saveSettings();
+  }
+
+  // 过了前几级，头一次点到本来该标地方的居民：说一声往后只亮模块，不然像是提示坏了。只说这一次，想接着标的点一下就行。
+  // 从老存档接着玩的没见过标记，“接着标”他听不懂：换成问他要不要标出来
+  tellMarksOff(id, plan) {
+    if (this.marksOn || this.guide || this.settings.marksTipDone || !(this.hasSpots(plan) || plan.bad.length)) return;
+    this.settings.marksTipDone = true;
+    this.saveSettings();
+    const run = () => {
+      this.setMarksMode('always');
+      this.focusResident(id);
+    };
+    const seen = this.settings.marksSeen;
+    this.ui.toast(seen ? t('toast.marksOff', MARKS_LV + 2) : t('toast.marksNew'), 9, { label: t(seen ? 'act.marksOn' : 'act.marksNew'), run });
+  }
+
+  // 点了某位居民：地上标出他还缺的东西能放哪儿、什么碍着他，过一会儿自己收起来。id 为空就收起
+  // plan：刚算过的 spotsFor，不用再算一遍
+  showWhere(id, plan = null) {
+    const i = id ? this.roster.findIndex((r) => r.spec.id === id) : -1;
+    this.where = null;
+    this.ui.pointCam(0);
+    this.ui.setMarking('');
+    if (i < 0 || this.guide || !this.marksOn) {
+      this.view.setMarks(null);
+      if (!this.guide) this.leanBack(); // 引路时的远近归引路管
+      return;
+    }
+    const s = plan || this.spotsFor(i);
+    this.view.setMarks(s);
+    if (!this.hasSpots(s) && !s.bad.length) {
+      this.leanBack();
+      return;
+    }
+    if (!this.settings.marksSeen) {
+      this.settings.marksSeen = true;
+      this.saveSettings();
+    }
+    const walls = s.tool === 'balcony' ? s.walls : s.walls.map(({ x, z, level }) => ({ x, z, level })); // 刷墙不分哪一面
+    const home = this.results[i].home || this.results[i].eye;
+    this.where = { id, tier: this.results[i].tier, home, left: WHERE_SECS, tool: s.tool, held: this.tool, put: s.put, walls, roofs: s.roofs, bad: s.bad, all: [home, ...s.put, ...walls, ...s.roofs, ...s.goal, ...s.bad].filter(Boolean), az: this.view.azGoal, frame: 'check' };
+    this.ui.setMarking(id, this.usesMarks());
+    this.ui.pointCam(this.turnToSee([...s.put, ...walls, ...s.roofs]));
+  }
+
+  // 手里这样东西是不是正照着标记在用：该用的模块；或者有东西碍着，正拿着搬动、拆除去收拾
+  usesMarks() {
+    const { tool, where: w } = this;
+    if (!tool || !w) return false;
+    if (tool === 'move' || tool === 'remove') return w.tool === tool || w.bad.length > 0;
+    return tool === w.tool || (w.tool === 'paint' && !!MOD[tool].brush);
+  }
+
+  // 手机上看不清、点不准，还常被头像和卡片盖住：点开居民时推近一点，把标记放到空着的那一块。cell：一格至少要多宽（像素）
+  // 标记收起来以后再回到原来那么远；中间玩家自己缩放过，就不动它
+  leanIn(cell) {
+    const { all, put, walls, roofs } = this.where;
+    const marks = [...put, ...walls, ...roofs];
+    this.leanTo(all, cell);
+    // 房子、碍事的和标记离得太远，一屏装不下：只管标记
+    if (marks.length && !this.marksInView()) this.leanTo(marks, cell);
+  }
+
+  leanTo(cells, cell, area = this.ui.openArea()) {
+    const was = this.view.zoomGoal;
+    this.view.leanIn(cells, cell, area);
+    const to = this.view.zoomGoal;
+    if (to !== was) this.leaned = { was: this.leaned ? this.leaned.was : was, to };
+  }
+
+  // 新手引路说到岛上这几格（guide.js）：放进空着的那一块。手机上一开头就推近，第一间房看得清、点得准；
+  // 后来只在说到的地方看不见时才动镜头。走完了再拉远，把整座岛亮出来
+  frameGuide(cells, first) {
+    const phone = this.touch && this.ui.phone.matches;
+    if (first ? phone : !this.inView(cells)) this.leanTo(cells, phone ? GUIDE_CELL : 0);
+  }
+
+  unframeGuide() {
+    if (!this.leaned) return;
+    const mine = Math.abs(this.view.zoomGoal - this.leaned.to) < 1e-6;
+    this.leanBack();
+    if (mine) this.view.focusOn(this.view.frame.x, this.view.frame.z);
+  }
+
+  // 有没有哪个标记露在外面。放下一样以后标记换了地方，一个都看不见才重新对准，不然镜头老在动
+  marksInView() {
+    const w = this.where;
+    const marks = [...w.put, ...w.walls, ...w.roofs];
+    return this.inView(marks.length ? marks : w.bad);
+  }
+
+  inView(cells, a = this.ui.openArea()) {
+    return cells.some((p) => {
+      const q = this.view.settled(p.x, p.z);
+      return q.x > a.l && q.x < a.r && q.y > a.t && q.y < a.b;
+    });
+  }
+
+  leanBack() {
+    const l = this.leaned;
+    this.leaned = null;
+    if (l && Math.abs(this.view.zoomGoal - l.to) < 1e-6) this.view.zoomGoal = l.was;
+  }
+
+  hasSpots(s) {
+    return s.put.length + s.walls.length + s.roofs.length + s.goal.length > 0;
+  }
+
+  // 这些格子要是全被楼挡着，往哪边转一下能看见最多：-1、1；现在就看得见、或者怎么转都看不见是 0
+  turnToSee(list) {
+    // 墙上的标记还得看得见那一层；要装阳台的，那面墙得朝着镜头
+    const shown = (p, az) =>
+      (p.dir === undefined || DIRS[p.dir].x * Math.sin(az) + DIRS[p.dir].z * Math.cos(az) > 0.1) &&
+      !this.view.hiddenAt(p.x, p.z, az, p.level === undefined ? undefined : (p.level + 0.5) * H);
+    const seen = (az) => list.filter((p) => shown(p, az)).length;
+    const az = this.view.azGoal;
+    if (!list.length || seen(az)) return 0;
+    const [l, r] = [seen(az - Math.PI / 2), seen(az + Math.PI / 2)];
+    if (!l && !r) return seen(az + Math.PI) ? 1 : 0; // 在正背后：得转两下，先往一边转
+    return l > r ? -1 : 1;
+  }
+
+  // 第 i 位居民还缺的那一样该怎么补（写法见 wishes.js 的 HOWTO），只留眼下真能动手的地方
+  spotsFor(i) {
+    const s = planFor(this.world, this.roster, this.results, i);
+    return s.tool === 'move' ? s : this.doable(s);
+  }
+
+  doable(s) {
+    const { world } = this;
+    if (!this.unlocked.has(s.tool)) return { ...s, put: [], walls: [], roofs: [], goal: [] };
+    const m = MOD[s.tool]; // 'paint'（哪种颜色都行）不是模块
+    s.put = s.put.filter((p) => world.check(s.tool, p.x, p.z).ok);
+    if (m && m.brush) s.roofs = s.roofs.filter((p) => world.checkPaint('roof', p.x, p.z, 0, m.color).ok);
+    if (s.tool === 'balcony') s.walls = s.walls.filter((p) => world.check('balcony', p.x, p.z, p).ok);
+    return s;
+  }
+
+  // 第 i 位已经满意了，离惊喜只差眼下就放得下的一样
+  nearly(i) {
+    return this.results[i].tier === 2 && this.hasSpots(this.doable(dreamFor(this.world, this.roster, this.results, i)));
+  }
+
+  // 眼下最好办的那位居民：还缺的东西已经解锁、缺得最少的。能当场指出放哪儿的优先。
+  // 大家都满意了，再往后升级靠新想法和惊喜：指得出地方的想法先说；剩下的想法要挪房子，一步做不到，
+  // 有谁离惊喜只差一样的，先请他。没有就是 -1。
+  // 算一位的提示要好几毫秒，满岛的人算下来画面会顿一下：写成一段一段的，每看完一位停一下，由 tickNudge 一帧看一位
+  *seekEasiest(skip) {
+    const list = [];
+    this.results.forEach((r, i) => {
+      const thinking = r.tier >= 2;
+      if (r.id === skip || (thinking && (!r.bonus || r.bonus.done))) return;
+      list.push({ i, thinking, n: thinking ? 100 : r.need.length });
+    });
+    list.sort((a, b) => a.n - b.n);
+    // 从缺得最少的看起，遇到指得出地方的就是他
+    let spare = -1;
+    for (const { i, thinking } of list) {
+      yield;
+      const s = this.spotsFor(i);
+      if (s.tool && s.tool !== 'move' && !this.unlocked.has(s.tool) && !s.bad.length) continue; // 要的东西还没解锁
+      if (!s.tool && !s.bad.length && !thinking) continue;
+      if (this.hasSpots(s)) return i;
+      if (spare < 0) spare = i;
+    }
+    if (spare >= 0 && this.results[spare].tier < 2) return spare;
+    const n = this.results.length;
+    const from = this.results.findIndex((r) => r.id === skip); // 从上次开口的那位往后轮
+    for (let k = 1; k <= n; k++) {
+      const i = (from + k) % n;
+      yield;
+      if (this.results[i].id !== skip && this.nearly(i)) return i;
+    }
+    return spare;
+  }
+
+  // 每帧：玩家摆了好几样都没让谁更满意，就请一位开口。只说话、亮头像，不动镜头也不换工具，不理也没关系。
+  // 还有一种停在这儿的：人住满了、也都满意，却还差一两点才升级（3 级住满也只有 10 点，要 12 点）。这时没人催，
+  // 玩家会以为玩完了：每一级说一次还能做什么
+  tickIdle(dt) {
+    const s = this.idle;
+    s.secs += dt;
+    if (s.secs < NUDGE_GAP || this.guide || this.where || this.level >= MAX_LV) return;
+    const calm = !this.ask && this.calmLv !== this.level && this.roster.length >= LEVELS[this.level].cap && this.results.every((r) => r.tier >= 2);
+    if (s.tries < NUDGE_AFTER && !calm) return;
+    this.idle = { tries: 0, secs: 0 };
+    if (calm) {
+      this.calmLv = this.level;
+      this.ui.toast(t('toast.more', LEVELS[this.level + 1].need - this.prosperity), 7, { wait: true });
+    }
+    this.nudge = { it: this.seekEasiest(this.nudged), skip: this.nudged, ver: this.worldVer };
+  }
+
+  // 每帧：该请人开口了，一帧看一位，挑好了就请他说。挑到一半玩家又动手了：不打扰他，这次算了
+  tickNudge() {
+    const { nudge } = this;
+    if (!nudge) return;
+    if (nudge.ver !== this.worldVer || this.guide || this.where) {
+      this.nudge = null;
+      return;
+    }
+    const { done, value: i } = nudge.it.next();
+    if (!done) return;
+    this.nudge = null;
+    if (i >= 0) {
+      const { id } = this.results[i];
+      this.nudged = id;
+      this.residents[i].say(this.ownLine(i), 8);
+      this.ui.beckon(id);
+    } else if (nudge.skip) this.nudge = { ...nudge, it: this.seekEasiest(''), skip: '' }; // 除了上次那位没有别人：还是请他
+  }
+
+  // 没人点他、他自己开口时说什么：和点开以后的提示得是一件事，不然照着他的话放了，点开又说这儿凑不齐。
+  // 这时没有亮着的按钮，也没有闪着的房子，“闪着的那间还空着”就别说了
+  ownLine(i) {
+    const r = this.results[i];
+    const plan = this.spotsFor(i);
+    // 已经满意的：想法指得出怎么办就说想法，不然先说离惊喜差的那样（和 easiest 挑人的先后一致）
+    if (r.tier >= 2) return r.bonus && !r.bonus.done && (this.hasSpots(plan) || !this.nearly(i)) ? r.bonus.say : r.text;
+    const { tell, room } = plan;
+    return (!room && tell) || r.text;
+  }
+
+  // 他说话的气泡别压着刚标出来的地方（不标的，别压着他说的那间空房）：抬到那几处的上面。
+  // 要抬太高（标记在很上头）就算了，免得看不出是谁说的
+  clearMarks(p) {
+    const { put, walls, roofs } = this.where || { put: [], walls: [this.ask.room], roofs: [] };
+    let top = p.y;
+    for (const m of [...put, ...walls, ...roofs]) {
+      const at = this.view.cellCenter(m.x, m.z);
+      at.y += (m.level === undefined ? (roofs.includes(m) ? this.world.heightOf(this.world.cell(m.x, m.z)) : 0) : m.level + 0.5) * H;
+      const q = this.view.project(at);
+      if (q.x > p.x - 40 && q.x < p.x + 250) top = Math.min(top, q.y - this.view.unit() * 0.45);
+    }
+    return p.y - top < 170 ? top : p.y;
+  }
+
+  // 标记还剩多久：照着拿起了那样模块的，多留一会儿
+  tickWhere(dt) {
+    if (this.lvCard > 0) this.lvCard -= dt;
+    const clear = this.lvCard <= 0; // 没有升级的牌子盖着
+    if (this.where && (this.where.stale || (this.where.late && clear))) this.remark();
+    if (this.ask && this.ask.stale && clear && !this.strokePushed) this.reask(); // 按着拖的，等这一笔铺完再问
+    if (this.ask && this.ask.frame) this.frameRoom();
+    const w = this.where;
+    if (!w) return;
+    const busy = this.usesMarks(); // 正照着做：标记一直留着
+    if (!busy && clear) w.left -= dt;
+    if (w.frame) {
+      const phone = this.touch && this.ui.phone.matches;
+      if ((phone && w.frame === 'now') || !this.marksInView()) this.leanIn(phone ? LEAN_CELL : 0); // 电脑上看得清，只在标记全在画面外时挪过去
+      w.frame = '';
+    }
+    if (w.az !== this.view.azGoal) {
+      w.az = this.view.azGoal; // 转过镜头了：看得见了就不用再指按钮
+      w.frame = 'now';
+      this.ui.pointCam(this.turnToSee([...w.put, ...w.walls, ...w.roofs]));
+    }
+    // 换成了别的模块：在忙别的事了。点居民之前就拿在手里的那样不算
+    const other = this.tool && !busy && this.tool !== w.held;
+    if (w.left <= 0 || other) this.showWhere('');
   }
 
   // ---------- 认房子 ----------
@@ -1830,7 +2374,10 @@ export class Game {
         if (on) near.push(r.id);
         if (!on && !this.settings.tags) continue;
         const p = this.view.project(this.view.cellCenter(h.x, h.z, h.level * H + H * 0.55));
-        const tag = { id: r.id, x: p.x, y: p.y, near: on, level: h.level, paint: on ? this.paintOf(h) : '' };
+        // 手机上正往这栋楼上叠东西：头像站到楼的左边，名字先不写，别盖住虚影
+        const aside = on && this.touch && !!this.hover && this.hover.kind === 'place';
+        if (aside) p.x -= ((this.view.h * this.view.zoom) / this.view.viewH) * 0.71 + 16;
+        const tag = { id: r.id, x: p.x, y: p.y, near: on && !aside, level: h.level, paint: on ? this.paintOf(h) : '' };
         list.push(tag);
         const k = `${h.x},${h.z}`;
         if (!stacks.has(k)) stacks.set(k, []);
@@ -2082,6 +2629,7 @@ export class Game {
   // ---------- 触屏 ----------
   // 单指拖动平移，双指捏合缩放。选了模块以后，点一下是"瞄准"（出现预览，居民的表情跟着变），
   // 再点同一处或按确认才放下；路、花园这些可以连着摆的，点一下直接放下。
+  // 路、花园、刷子按住片刻再拖，就从那一格起一路铺（刷）过去。
   // 搬动工具和鼠标一样靠拖：拖出一块区域，再拖着它走，这时候平移画面用双指。
 
   setTouch(on) {
@@ -2109,14 +2657,17 @@ export class Game {
     ps.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.ui.hideTip();
     if (ps.size === 1) {
-      this.tap = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      this.tap = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, moved: false };
       if (this.tool === 'move') {
         this.moveDown(e);
         this.refreshAim();
+      } else if (MOD[this.tool] && MOD[this.tool].paint) {
+        this.holdTimer = setTimeout(() => this.startSweep(), HOLD_MS);
       }
     } else {
       // 第二根手指落下：改成缩放和平移，第一根手指正在做的事作废
       this.tap = null;
+      this.endSweep();
       this.cancelMoveDrag();
       this.pinch = this.pinchState();
     }
@@ -2142,10 +2693,30 @@ export class Game {
       return;
     }
     const tap = this.tap;
+    if (this.sweep) {
+      // 手机卡的时候，计时会比手指的消息先到：其实是一按就拖的，收回刚放的那一格，照常移动画面
+      const s = this.sweep;
+      if (!s.sure && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < TAP_SLOP) return; // 手指抖了一下，还没开始拖
+      if (!s.sure && e.timeStamp - tap.at < HOLD_MS) {
+        this.sweep = null;
+        this.setHover(null);
+        if (s.n) {
+          this.undo();
+          this.redoStack.length = 0; // 玩家没想放这一格，也就没有可重做的
+        }
+        tap.moved = true;
+        this.view.pan(e.clientX - tap.x, e.clientY - tap.y);
+        return;
+      }
+      s.sure = true;
+      this.sweepTo(e.clientX, e.clientY);
+      return;
+    }
     if (tap && !tap.moved) {
       // 手指难免抖一下：挪出一小段距离才算拖动，否则还算点击
       if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < TAP_SLOP) return;
       tap.moved = true;
+      clearTimeout(this.holdTimer);
     }
     this.view.pan(dx, dy);
   }
@@ -2158,13 +2729,68 @@ export class Game {
     if (ps.size) return; // 还有手指在屏幕上：接着平移，不算点击
     const tap = this.tap;
     this.tap = null;
+    clearTimeout(this.holdTimer);
+    if (this.sweep) {
+      const s = this.sweep;
+      this.endSweep();
+      // 点得慢了点、又正好点在放不了的地方：和快点一下一样，说清为什么放不了
+      if (!s.n && !s.sure && !cancelled) this.handleTap(tap.x, tap.y);
+      return;
+    }
     if (this.selDrag) {
-      this.moveUp();
+      this.moveUp(cancelled);
       this.refreshAim();
       return;
     }
     if (cancelled || !tap || tap.moved || tap.id !== e.pointerId) return;
     this.handleTap(tap.x, tap.y);
+  }
+
+  // 按住没动：从这一格起，手指拖到哪儿就铺到哪儿。一笔算一步撤销
+  startSweep() {
+    const tap = this.tap;
+    if (!tap || tap.moved || this.pointers.size !== 1 || !MOD[this.tool] || !MOD[this.tool].paint) return;
+    this.aim = null;
+    this.rotOverride = false;
+    this.strokePushed = false;
+    this.sweep = { x: tap.x, y: tap.y, n: 0, done: new Set(), last: null, brush: !!MOD[this.tool].brush };
+    this.audio.snap();
+    this.setHover(this.lay(this.pickTap(tap.x, tap.y)));
+  }
+
+  // 一笔里的一格：能放就放下。返回该亮着的那一格；这一笔刚铺过的不说"这里已经有了"，不然像是没铺上
+  lay(pick) {
+    const s = this.sweep;
+    const h = this.computeHover(pick);
+    if (!h) return null;
+    const key = `${h.x},${h.z}`;
+    if (h.valid && this.act(h, true)) {
+      s.n++;
+      s.done.add(key);
+      s.last = h;
+    }
+    return !h.valid && s.done.has(key) ? s.last : h;
+  }
+
+  sweepTo(x, y) {
+    const s = this.sweep;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - s.x, y - s.y) / SWEEP_STEP));
+    let h = null;
+    for (let i = 1; i <= steps; i++) h = this.lay(this.view.pick(s.x + ((x - s.x) * i) / steps, s.y + ((y - s.y) * i) / steps));
+    s.x = x;
+    s.y = y;
+    this.setHover(h); // 手指底下那一格亮着，看得出正在铺
+  }
+
+  endSweep() {
+    clearTimeout(this.holdTimer);
+    const s = this.sweep;
+    if (!s) return;
+    this.sweep = null;
+    this.strokePushed = false;
+    this.setHover(null);
+    // 手机上没有撤销键：铺歪了一整笔，一格格拆太费事
+    if (s.n > 1 && this.ui.phone.matches) this.ui.toast(t('toast.swept', s.n, s.brush), 4, { label: t('act.undo'), run: () => this.undo(), once: true, undo: true });
   }
 
   // 圈选或搬到一半时第二根手指落下：这次拖动不算数
@@ -2188,8 +2814,11 @@ export class Game {
       this.view.poke(x, y); // 点在海上会惊到鱼
       return;
     }
-    if (tool === 'move') return;
-    const pick = this.view.pick(x, y);
+    if (tool === 'move') {
+      this.sendTo(x, y);
+      return;
+    }
+    const pick = this.pickTap(x, y);
     if (!pick) {
       this.cancelAim();
       return;
@@ -2203,16 +2832,131 @@ export class Game {
       this.strokePushed = false;
       return;
     }
-    const key = `${pick.x},${pick.z},${pick.level},${pick.face}`;
-    if (this.aim && key === this.pickKey) {
+    if (this.aim && this.hover && this.sameSpot(pick, x, y)) {
       this.confirmAim();
       return;
     }
     this.aim = pick;
-    this.pickKey = key;
     this.rotOverride = false;
     this.audio.hover();
     this.refreshHover();
+  }
+
+  // 拿着拆除时，正点在红框上的就是它：红框隔着前面的楼也看得见，别拆成前面那栋
+  pickBad(x, y) {
+    const list = this.where ? this.where.bad : [];
+    let best = null;
+    let least = SNAP_BAD;
+    for (const p of list) {
+      const n = this.world.heightOf(this.world.cell(p.x, p.z));
+      const q = this.view.project(this.view.cellCenter(p.x, p.z, Math.max(n * H, 0.3) / 2));
+      const d = Math.hypot(q.x - x, q.y - y);
+      if (d < least) [best, least] = [{ x: p.x, z: p.z, face: -1, level: Math.max(0, n - 1) }, d];
+    }
+    return best;
+  }
+
+  // 拿着这样模块时，眼下岛上标着的地方（引路正指着的，或者点了居民标出来的）
+  marksFor(tool) {
+    if (this.guide) return this.guide.tool === tool ? this.guide.wants : []; // 刚换了模块、引路还没跟上的那一小会儿不算
+    const w = this.where;
+    const { brush } = MOD[tool];
+    if (!w || (w.tool !== tool && !(w.tool === 'paint' && brush))) return [];
+    if (brush === 'roof') return w.roofs;
+    return brush || tool === 'balcony' ? w.walls : w.put;
+  }
+
+  // 标着的那一处在屏幕上离 (x, y) 多远：[横, 竖]。墙和阳台看那一间的中间，别的看那一格最上面
+  markOffset(tool, p, x, y) {
+    const onWall = tool === 'balcony' || MOD[tool].brush === 'wall';
+    const c = this.view.cellCenter(p.x, p.z, (onWall ? p.level + 0.5 : this.world.heightOf(this.world.cell(p.x, p.z))) * H);
+    if (tool === 'balcony') c.add({ x: DIRS[p.dir].x / 2, y: 0, z: DIRS[p.dir].z / 2 });
+    const q = this.view.project(c);
+    return [q.x - x, q.y - y];
+  }
+
+  // list 里离 (x, y) 最近、又不超过 max 像素的那一处，写成和 view.pick 一样的样子，外加 d：多远
+  nearest(tool, list, x, y, max) {
+    const onWall = tool === 'balcony' || MOD[tool].brush === 'wall';
+    let best = null;
+    let d = max;
+    for (const p of list) {
+      const far = Math.hypot(...this.markOffset(tool, p, x, y));
+      if (far < d) [best, d] = [p, far];
+    }
+    if (!best) return null;
+    const { x: bx, z: bz, dir = -1, level } = best;
+    return { x: bx, z: bz, face: onWall ? dir : -1, level: onWall ? level : Math.max(0, this.world.heightOf(this.world.cell(bx, bz)) - 1), d };
+  }
+
+  // 点中的这一处，拿着这样东西能不能放（刷、装）
+  fitsAt(tool, pick) {
+    if (!pick) return false;
+    const { brush, color } = MOD[tool];
+    if (brush) return this.world.checkPaint(brush, pick.x, pick.z, pick.level, color).ok;
+    if (tool === 'balcony') return pick.face >= 0 && this.world.check('balcony', pick.x, pick.z, { level: pick.level, dir: pick.face }).ok;
+    return this.world.check(tool, pick.x, pick.z).ok;
+  }
+
+  // 鼠标指得准，用不着猜。只有一种情况：标记（红框也是）透过前面的房子看得见，鼠标压在标记上，指中的却是前面那座房子
+  pickMouse(x, y) {
+    const { tool } = this;
+    const pick = this.view.pick(x, y, tool === 'remove');
+    if (tool === 'remove') return this.pickBad(x, y) || pick;
+    if (!MOD[tool] || this.fitsAt(tool, pick)) return pick;
+    const marks = this.marksFor(tool);
+    return (marks.length && this.nearest(tool, marks, x, y, this.view.unit() * 0.5)) || pick;
+  }
+
+  // 手指这一下指的是哪一格。标着的格子（点了居民、引路正指着的）点得够近就算点中；
+  // 点在放不了的地方、旁边紧挨着就有放得下的，算点歪了
+  pickTap(x, y) {
+    const { tool, world } = this;
+    const pick = this.view.pick(x, y, tool === 'remove');
+    if (tool === 'remove') return this.pickBad(x, y) || pick;
+    if (!MOD[tool]) return pick;
+    const marks = this.marksFor(tool);
+    const onWall = tool === 'balcony' || MOD[tool].brush === 'wall';
+    const same = (p) => !!pick && p.x === pick.x && p.z === pick.z && (!onWall || (p.level === pick.level && (tool !== 'balcony' || p.dir === pick.face)));
+    if (marks.some(same)) return pick;
+    const good = this.fitsAt(tool, pick);
+    // 装阳台、粉刷：标着的墙可能在别的楼后面（标记透得过来），正点在标记上的就算它。
+    // 点中的那面也能刷、能装的，要正点在标着的那一间上才算（一间在屏幕上宽、矮，横竖分开算）
+    if (onWall || MOD[tool].brush) {
+      const on = (p) => {
+        const [dx, dy] = this.markOffset(tool, p, x, y);
+        return Math.hypot(dx / 0.6, dy / 0.34) < this.view.unit();
+      };
+      return this.nearest(tool, good ? marks.filter(on) : marks, x, y, good ? Infinity : SNAP_MARK) || pick;
+    }
+    const mark = this.nearest(tool, marks, x, y, SNAP_MARK);
+    if (mark && (!good || mark.d ** 2 < Math.hypot(...this.markOffset(tool, pick, x, y)) ** 2 + SNAP_LEAN)) return mark;
+    if (good || !pick) return pick;
+    const round = [];
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) round.push({ x: pick.x + dx, z: pick.z + dz });
+    const open = round.filter((p) => world.check(tool, p.x, p.z).ok && !this.view.hiddenAt(p.x, p.z, this.view.az));
+    return this.nearest(tool, open, x, y, SNAP_NEAR) || pick;
+  }
+
+  // 第二下算不算"再点一次同一处"。手指点不了那么准，所以不要求点中同一个面：
+  // 照这一下做出来的结果和虚影一样（往同一栋楼上叠，点墙点屋顶都行），或者点中的就是虚影，都算
+  sameSpot(pick, x, y) {
+    const h = this.hover;
+    const rot = this.rot;
+    const n = this.computeHover(pick);
+    this.rot = rot; // computeHover 会顺手把阳台的朝向改成点中的那面墙；这里只是问一问，改回来
+    // 按"转向"换过朝向的阳台，又去点了另一面墙：是想装到那面墙上
+    const other = this.rotOverride && h.type === 'balcony' && pick.face >= 0 && pick.face !== this.aim.face && pick.face !== h.dir;
+    if (n && !other && ['kind', 'type', 'x', 'z', 'level', 'dir'].every((k) => n[k] === h[k])) return true;
+    if (h.kind !== 'place' || !h.valid || !this.view.hitsGhost(x, y)) return false;
+    if (h.type === 'balcony') return true;
+    // 虚影会盖住后面那一格的一部分。想改到那一格去的不能误放：离谁的中间近就算点谁。
+    // 那一格的中间已经被虚影挡住的，玩家多半没在看它：得明显更近才算点它
+    const at = (cx, cz, level) => this.view.project(this.view.cellCenter(cx, cz, level * H));
+    const back = at(pick.x, pick.z, this.world.heightOf(this.world.cell(pick.x, pick.z)));
+    const mid = at(h.x, h.z, h.level + (SOLO[h.type] || 1) / 2);
+    const near = Math.hypot(mid.x - x, mid.y - y) * (this.view.hitsGhost(back.x, back.y) ? 0.7 : 1);
+    return near <= Math.hypot(back.x - x, back.y - y);
   }
 
   // 把瞄准的那一下真的做掉
@@ -2257,7 +3001,7 @@ export class Game {
       const s = this.sel;
       const p = this.pend;
       if (d && d.mode === 'box') this.ui.setAim({ text: `${s.x1 - s.x0 + 1} × ${s.z1 - s.z0 + 1}` });
-      else if (p) this.ui.setAim({ text: p.valid ? t(this.touch ? 'aim.dragSel' : 'aim.dragSelKeys') : '', short: '', bad: !p.valid, rot: true, ok: t('aim.confirm'), cancel: true });
+      else if (p) this.ui.setAim({ text: !p.valid ? '' : p.forHim && !p.changed && this.where ? t('aim.moveTo') : t(this.touch ? 'aim.dragSel' : 'aim.dragSelKeys'), short: '', bad: !p.valid, rot: true, ok: t('aim.confirm'), cancel: true });
       else this.ui.setAim(null); // 还没圈：怎么圈已经在选中时的气泡里说过了
       return;
     }
@@ -2316,6 +3060,10 @@ export class Game {
     this.ui.updateTheme(this.view.night, dt);
 
     this.updateArrival(dt);
+    if (this.guide) this.guide.update(dt);
+    this.tickWhere(dt);
+    this.tickIdle(dt);
+    this.tickNudge();
     this.ideaTick -= dt;
     if (this.ideaTick <= 0) {
       this.ideaTick = 1;
@@ -2327,15 +3075,17 @@ export class Game {
     this.visitors.update(dt);
     this.view.update(dt);
 
+    const about = this.where || (this.ask && this.ask.room ? this.ask : null); // 正说着岛上某个地方的那位
     this.residents.forEach((r) => {
       const text = this.started ? r.speaking : null;
       if (text) {
         const p = this.view.project(r.anchor());
-        this.ui.setBubble(r.def.id, text, p.x, p.y);
+        this.ui.setBubble(r.def.id, text, p.x, about && about.id === r.def.id ? this.clearMarks(p) : p.y);
       } else {
         this.ui.setBubble(r.def.id, null);
       }
     });
+    this.ui.placeBubbles();
 
     this.updateTags(dt);
 

@@ -23,11 +23,14 @@ const OVERCAST = new THREE.Color('#b9c2cc'); // 下雨下雪时天色往这个�
 const _a = new THREE.Color();
 const _b = new THREE.Color();
 
+// 立在地上、看得出高度的东西有多宽多高（照模型量的，细的放宽一点，手指才点得到）。拆除和搬动时按在它们身上也算
+const STAND = { tree: [0.56, 0.86], lamp: [0.44, 0.74], well: [0.6, 0.66], pavilion: [0.9, 0.86], fountain: [0.84, 0.6], orchard: [0.72, 0.72] };
 const ELEV = THREE.MathUtils.degToRad(34);
 const CAM_DIST = 60;
 const VIEW_H = 15.5; // 缩放为 1 时竖直方向可见的世界单位
 const ZOOM_MAX = 2.8; // 最多放大到几倍（宽屏上）
 const HALF_SIZE = SIZE / 2;
+const PING_SECS = 1.5; // 点居民时他的家闪多久
 const PAN_LIMIT = HALF_SIZE;
 const RISE_DEPTH = -0.95; // 新陆地从多深的地方升上来
 
@@ -69,7 +72,8 @@ const KEYS = [
   sea: new THREE.Color(sea),
 }));
 
-function ringTexture() {
+// 一格大小的圆角框。fill：框里的底色有多实
+function ringTexture(fill = 0.2) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -84,7 +88,7 @@ function ringTexture() {
     g.arcTo(9, 9, 119, 9, 24);
     g.closePath();
   }
-  g.fillStyle = 'rgba(255,255,255,0.2)';
+  g.fillStyle = `rgba(255,255,255,${fill})`;
   g.fill();
   // 白框外面衬一道深色：正午的浅草和沙地上，光一圈白看不清
   g.lineWidth = 17;
@@ -396,7 +400,9 @@ export class View {
     this.pickBalconies = new THREE.Group();
     this.pickCells.visible = false;
     this.pickBalconies.visible = false;
-    this.scene.add(this.pickCells, this.pickBalconies);
+    this.pickThings = new THREE.Group();
+    this.pickThings.visible = false;
+    this.scene.add(this.pickCells, this.pickBalconies, this.pickThings);
     for (let z = 0; z < SIZE; z++) {
       for (let x = 0; x < SIZE; x++) {
         const m = new THREE.Mesh(this.pickGeo, this.pickMat);
@@ -447,6 +453,45 @@ export class View {
       this.scene.add(b);
       return b;
     });
+
+    // 新手引路用的落点：一直亮着，头上有个一上一下的小箭头，直到玩家点下去
+    this.beacons = [0, 1].map(() => {
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(this.pickGeo, new THREE.MeshBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0.4, depthWrite: false }));
+      box.renderOrder = 3;
+      // 箭头不管前面有没有房子挡着都看得见
+      const cone = new THREE.ConeGeometry(0.17, 0.3, 4);
+      cone.rotateX(Math.PI);
+      const arrow = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ color: '#ffc94a', depthTest: false, transparent: true }));
+      const edge = new THREE.LineSegments(new THREE.EdgesGeometry(cone), new THREE.LineBasicMaterial({ color: '#5a3a26', depthTest: false, transparent: true }));
+      arrow.renderOrder = 6;
+      edge.renderOrder = 7;
+      arrow.add(edge);
+      g.add(box, arrow);
+      g.userData = { box, arrow };
+      g.visible = false;
+      this.scene.add(g);
+      return g;
+    });
+
+    // 点开居民时地上的标记：put 能放的格子（金色的圈）、bad 碍事的房子（红框）；路要通到的地方借用引路的箭头（setBeacons）
+    const many = (geo, mat) => {
+      const m = new THREE.InstancedMesh(geo, mat, 128);
+      m.frustumCulled = false;
+      m.visible = false;
+      m.renderOrder = 3;
+      this.scene.add(m);
+      return m;
+    };
+    const flat = new THREE.PlaneGeometry(1, 1);
+    flat.rotateX(-Math.PI / 2);
+    const tint = (color, map = null) => new THREE.MeshBasicMaterial({ map, color, transparent: true, depthWrite: false });
+    const patch = ringTexture(0.5);
+    this.marks = { put: many(flat, tint('#ffc23d', patch)), bad: many(this.pickGeo, tint('#ff4a33')) };
+    // 满岛时能放的格子多半夹在楼中间：被楼挡住的部分也淡淡透出来
+    this.marks.through = many(flat, tint('#ffc23d', patch));
+    this.marks.through.material.depthTest = false;
+    this.marks.bad.material.depthTest = false;
 
     // 愿望达成时，亮在他家那一层外面的一圈边框
     this.cheerBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: '#ffd76a', transparent: true, opacity: 0, depthWrite: false }));
@@ -846,6 +891,45 @@ export class View {
     this.zoomGoal = Math.min(this.zoomMax, Math.max(0.5, this.zoomGoal * Math.exp(-delta * 0.0012)));
   }
 
+  // 手机上把镜头对准 list 里的这些格子：都放进屏幕上 area 那一块（没被界面盖住的地方），一格尽量有 want 像素宽
+  leanIn(list, want, area) {
+    this.glide = 0;
+    const per = this.h / this.viewH; // 不放大时，一格的边长是多少像素
+    const [s, c] = [Math.sin(this.azGoal), Math.cos(this.azGoal)];
+    const [se, ce] = [Math.sin(ELEV), Math.cos(ELEV)];
+    // 这些格子在画面上占多大：u 往右、v 往上，单位是格，零点是岛的正中
+    let [u0, u1, v0, v1] = [1e9, -1e9, 1e9, -1e9];
+    for (const p of list) {
+      const x = p.x - HALF_SIZE + 0.5;
+      const z = p.z - HALF_SIZE + 0.5;
+      const u = x * c - z * s;
+      const v = -(x * s + z * c) * se;
+      u0 = Math.min(u0, u - 0.7);
+      u1 = Math.max(u1, u + 0.7);
+      v0 = Math.min(v0, v - 0.4);
+      v1 = Math.max(v1, v + 0.4 + this.world.heightOf(this.world.cell(p.x, p.z)) * H * ce);
+    }
+    const fit = Math.min((area.r - area.l - 20) / (u1 - u0), (area.b - area.t - 12) / (v1 - v0)) / per;
+    const was = this.zoomGoal;
+    this.zoomGoal = Math.min(this.zoomMax, Math.max(was * 0.8, 0.5, Math.min(fit, Math.max(was, want / (per * Math.SQRT2)))));
+    // 让这一片的中间落在那一块的中间，再换算成镜头该对着地面上的哪一点
+    const unit = per * this.zoomGoal;
+    const right = (u0 + u1) / 2 - ((area.l + area.r) / 2 - this.w / 2) / unit;
+    const up = (v0 + v1) / 2 + ((area.t + area.b) / 2 - this.h / 2) / unit;
+    const near = -(up - this.targetGoal.y * ce) / se;
+    this.focusOn(right * c + near * s, near * c - right * s);
+  }
+
+  // 镜头停稳以后，(x, z) 那一格的地面会落在屏幕上哪一点（镜头还在路上时，project 给的是半道上的位置）
+  settled(x, z) {
+    const unit = (this.h / this.viewH) * this.zoomGoal;
+    const [s, c] = [Math.sin(this.azGoal), Math.cos(this.azGoal)];
+    const t = this.targetGoal;
+    const dx = x - HALF_SIZE + 0.5 - t.x;
+    const dz = z - HALF_SIZE + 0.5 - t.z;
+    return { x: this.w / 2 + (dx * c - dz * s) * unit, y: this.h / 2 + ((dx * s + dz * c) * Math.sin(ELEV) + t.y * Math.cos(ELEV)) * unit };
+  }
+
   // 双指捏合：按两指间距变化的倍数缩放
   zoomScale(f) {
     this.glide = 0;
@@ -867,6 +951,11 @@ export class View {
   focusOn(x, z) {
     this.targetGoal.x = Math.min(PAN_LIMIT, Math.max(-PAN_LIMIT, x));
     this.targetGoal.z = Math.min(PAN_LIMIT, Math.max(-PAN_LIMIT, z));
+  }
+
+  // 一格的边长现在在屏幕上是多少像素（正对着看的时候）
+  unit() {
+    return (this.h * this.zoom) / this.viewH;
   }
 
   project(v) {
@@ -1410,19 +1499,21 @@ export class View {
     }
   }
 
-  // which：用哪一个标记（0 自己家，1 对方家）
-  ping({ x, z, level }, which = 0) {
+  // which：用哪一个标记（0 自己家，1 对方家）。secs：闪多久；话里说到哪间房，就一直闪到说完，前面有楼挡着也透出来
+  ping({ x, z, level }, which = 0, secs = PING_SECS) {
     const b = this.pingBoxes[which];
     this.anim.cancel(b);
     b.position.set(x - HALF_SIZE + 0.5, level * H + H / 2, z - HALF_SIZE + 0.5);
     b.visible = true;
+    b.material.depthTest = secs <= PING_SECS;
     this.anim.add(
       b,
-      1.5,
+      secs,
       (k, t) => {
         const s = 1 + 0.08 * Math.sin(t * 9);
         b.scale.set(0.98 * s, H + 0.06, 0.98 * s);
-        b.material.opacity = 0.5 * (1 - k) * (0.6 + 0.4 * Math.sin(t * 9));
+        const left = Math.min(1, ((1 - k) * secs) / PING_SECS); // 最后这一段慢慢淡掉
+        b.material.opacity = 0.5 * left * (0.6 + 0.4 * Math.sin(t * 9));
       },
       {
         onDone: () => {
@@ -1430,6 +1521,75 @@ export class View {
         },
       },
     );
+  }
+
+  // 新手引路指着的地方。list：[{ x, z, level, box 整块（要盖房子）, tall 已有的房子几层高, dir 哪面墙（要装阳台）}]，都没有就是平地上的一格；传空的收起
+  setBeacons(list) {
+    this.beacons.forEach((g, i) => {
+      const p = list[i];
+      g.visible = !!p;
+      if (!p) return;
+      const { box, arrow } = g.userData;
+      const cx = p.x - HALF_SIZE + 0.5;
+      const cz = p.z - HALF_SIZE + 0.5;
+      if (p.dir !== undefined) {
+        const d = DIRS[p.dir];
+        g.position.set(cx + d.x * 0.56, p.level * H, cz + d.z * 0.56);
+        box.position.y = H / 2;
+        box.scale.set(d.x ? 0.16 : 0.86, H * 0.86, d.z ? 0.16 : 0.86);
+        g.userData.top = H + 0.28;
+      } else {
+        const h = p.box ? H * Math.max(0.94, p.tall || 0) : 0.1;
+        g.position.set(cx, (p.level || 0) * H, cz);
+        box.position.y = h / 2 + 0.02;
+        box.scale.set(0.92, h, 0.92);
+        g.userData.top = h + 0.32;
+      }
+      arrow.rotation.y = this.az;
+    });
+  }
+
+  // 地上的标记（game.js 的 showWhere，写法见 wishes.js 的 HOWTO）。传空的收起
+  setMarks(sets) {
+    const s = { goal: [], walls: [], put: [], roofs: [], bad: [], ...sets };
+    // 要刷的墙、要装阳台的墙、路要通到的地方，借用引路的箭头
+    this.setBeacons([...s.walls.map((p) => ({ ...p, box: true, dir: s.tool === 'balcony' ? p.dir : undefined })), ...s.goal.map((p) => ({ ...p, box: true, tall: this.world.heightOf(this.world.cell(p.x, p.z)) }))]);
+    const lists = { put: [...s.put, ...s.roofs], bad: s.bad };
+    lists.through = lists.put;
+    const mat = new THREE.Matrix4();
+    for (const [k, m] of Object.entries(this.marks)) {
+      const list = lists[k].slice(0, 128);
+      m.visible = list.length > 0;
+      m.count = list.length;
+      list.forEach((p, i) => {
+        const c = this.world.cell(p.x, p.z);
+        const x = p.x - HALF_SIZE + 0.5;
+        const z = p.z - HALF_SIZE + 0.5;
+        const tall = Math.max(this.world.heightOf(c) * H, 0.3) + 0.12;
+        // 水面上的格子标在水面，刷屋顶的标在屋顶上
+        const y = c.water && !c.g ? SEA_LEVEL + 0.05 : this.world.heightOf(c) * H + (c.s.length ? 0.5 : 0.03);
+        if (k === 'put' || k === 'through') mat.makeScale(0.94, 1, 0.94).setPosition(x, y, z);
+        else mat.makeScale(1.04, tall, 1.04).setPosition(x, tall / 2, z);
+        m.setMatrixAt(i, mat);
+      });
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  // 镜头转到 az 的时候，这一格的地面是不是被前面的楼挡住了：从格子中心朝镜头一路看过去，路上有没有比视线高的楼
+  // y：看的不是最上面，而是这么高的地方（某一层的墙）
+  hiddenAt(x, z, az, y = this.world.heightOf(this.world.cell(x, z)) * H) {
+    const base = y;
+    const rise = Math.tan(ELEV);
+    for (let d = 0.6; d < 12; d += 0.2) {
+      const cx = Math.floor(x + 0.5 + Math.sin(az) * d);
+      const cz = Math.floor(z + 0.5 + Math.cos(az) * d);
+      if (cx === x && cz === z) continue; // 看的是中间某一层的墙时，自己上面那几层不算挡着
+      const c = this.world.cell(cx, cz);
+      if (!c) return false; // 出了岛的范围
+      if (this.world.heightOf(c) * H > base + d * rise) return true;
+    }
+    return false;
   }
 
   // 愿望达成：那座房子轻轻弹一下、轮廓亮一圈暖光，再从屋顶冒几点光
@@ -1484,6 +1644,7 @@ export class View {
   rebuildPicks(world) {
     let i = 0;
     while (this.pickBalconies.children.length) this.pickBalconies.remove(this.pickBalconies.children[0]);
+    this.pickThings.clear();
     for (let z = 0; z < SIZE; z++) {
       for (let x = 0; x < SIZE; x++) {
         const c = world.cell(x, z);
@@ -1493,6 +1654,14 @@ export class View {
         m.position.set(x - HALF_SIZE + 0.5, y0 + h / 2, z - HALF_SIZE + 0.5);
         m.scale.set(1, h, 1);
         m.userData.n = c.s.length;
+        const stand = c.g && STAND[c.g.t];
+        if (stand) {
+          const b = new THREE.Mesh(this.pickGeo, this.pickMat);
+          b.position.set(x - HALF_SIZE + 0.5, stand[1] / 2, z - HALF_SIZE + 0.5);
+          b.scale.set(stand[0], stand[1], stand[0]);
+          b.userData = { x, z, thing: true };
+          this.pickThings.add(b);
+        }
         for (let lv = 0; lv < c.s.length; lv++) {
           for (let d = 0; d < 4; d++) {
             if (!c.s[lv].b[d]) continue;
@@ -1507,17 +1676,20 @@ export class View {
     }
     this.pickCells.updateMatrixWorld(true);
     this.pickBalconies.updateMatrixWorld(true);
+    this.pickThings.updateMatrixWorld(true);
   }
 
-  pick(clientX, clientY) {
+  // things：按在树、水井这些东西身上，算不算指着它们（拆除、搬动要；摆放时指的是地面）
+  pick(clientX, clientY, things = false) {
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    const hits = this.raycaster.intersectObjects([...this.pickBalconies.children, ...this.pickCells.children], false);
+    const hits = this.raycaster.intersectObjects([...this.pickBalconies.children, ...this.pickCells.children, ...(things ? this.pickThings.children : [])], false);
     if (!hits.length) return null;
     const hit = hits[0];
     const u = hit.object.userData;
     if (u.balcony) return { x: u.x, z: u.z, balcony: u.balcony, face: -1, level: u.balcony.level };
+    if (u.thing) return { x: u.x, z: u.z, thing: true, face: -1, level: 0 };
     const n = hit.face.normal;
     let face = -1;
     if (Math.abs(n.y) < 0.5) face = n.x > 0.5 ? 1 : n.x < -0.5 ? 3 : n.z > 0.5 ? 2 : 0;
@@ -1525,7 +1697,24 @@ export class View {
     return { x: u.x, z: u.z, face, level };
   }
 
-  // 鼠标指着地面上的哪一格（不管上面盖了什么）
+  // 这一下是不是点在虚影上（前面有别的房子挡着的不算）
+  hitsGhost(clientX, clientY) {
+    if (!this.ghost.visible) return false;
+    // 虚影是滑过去的：按它要停的位置算
+    this.ghost.position.copy(this.ghostPos);
+    this.ghost.updateMatrixWorld(true);
+    const r = this.canvas.getBoundingClientRect();
+    this.ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const solid = [];
+    this.ghost.traverse((o) => o.isMesh && solid.push(o));
+    const hit = this.raycaster.intersectObjects(solid, false)[0];
+    if (!hit) return false;
+    const front = this.raycaster.intersectObjects([...this.pickBalconies.children, ...this.pickCells.children], false)[0];
+    return !front || hit.distance <= front.distance + 0.02;
+  }
+
+  // 鼠标指着地面上的哪一格（不管上面盖了什么）。fx、fz：准确落在哪一点
   pickGround(clientX, clientY) {
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
@@ -1534,7 +1723,9 @@ export class View {
     if (Math.abs(ray.direction.y) < 1e-6) return null;
     const t = -ray.origin.y / ray.direction.y;
     const clamp = (v) => Math.min(SIZE - 1, Math.max(0, Math.floor(v + HALF_SIZE)));
-    return { x: clamp(ray.origin.x + ray.direction.x * t), z: clamp(ray.origin.z + ray.direction.z * t) };
+    const fx = ray.origin.x + ray.direction.x * t + HALF_SIZE;
+    const fz = ray.origin.z + ray.direction.z * t + HALF_SIZE;
+    return { x: clamp(fx - HALF_SIZE), z: clamp(fz - HALF_SIZE), fx, fz };
   }
 
   // ---------- 圈选与整块移动 ----------
@@ -1822,6 +2013,19 @@ export class View {
       this.hl.scale.setScalar(0.96 + Math.sin(this.time * 5) * 0.03);
     }
     if (this.marker.visible) this.marker.material.opacity = this.markerBase + Math.sin(this.time * 6) * 0.08;
+    const glow = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 3.6);
+    this.marks.put.material.opacity = 0.7 + 0.3 * glow;
+    this.marks.through.material.opacity = 0.42 + 0.2 * glow;
+    this.marks.bad.material.opacity = 0.3 + 0.2 * glow;
+    for (const g of this.beacons) {
+      if (!g.visible) continue;
+      const wave = this.calm ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 4.2);
+      g.userData.box.material.opacity = 0.3 + 0.28 * wave;
+      const px = (this.h * this.zoom) / this.viewH; // 地上一格在屏幕上大约多少像素
+      const k = Math.min(2.2, Math.max(1, 62 / px));
+      g.userData.arrow.scale.setScalar(k);
+      g.userData.arrow.position.y = g.userData.top + 0.15 * (k - 1) + 0.16 * wave;
+    }
     if (this.selGroup.visible) {
       const sk = 1 - Math.exp(-dt * 22);
       this.selOff.lerp(this.selGoal, sk);
